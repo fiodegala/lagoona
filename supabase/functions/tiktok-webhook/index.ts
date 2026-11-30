@@ -92,7 +92,9 @@ serve(async (req) => {
       const stockNote = res.stock_restored
         ? " · estoque devolvido"
         : res.stock_deducted
-          ? " · estoque baixado"
+          ? res.needs_stock_check
+            ? " · estoque baixado (Conferir estoque)"
+            : " · estoque baixado"
           : res.stock_deduction_skipped_reason
             ? ` · sem baixa (${res.stock_deduction_skipped_reason})`
             : "";
@@ -114,6 +116,8 @@ serve(async (req) => {
           outcome: res.outcome,
           stock_deducted: res.stock_deducted,
           stock_restored: res.stock_restored,
+          needs_stock_check: res.needs_stock_check,
+          stock_movements: res.stock_movements,
         },
       );
       return jsonResponse({

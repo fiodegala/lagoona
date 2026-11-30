@@ -966,6 +966,169 @@ export type Database = {
           },
         ]
       }
+      combo_sku_itens: {
+        Row: {
+          combo_sku_id: string
+          created_at: string
+          id: string
+          quantidade: number
+          variacao_id: string
+        }
+        Insert: {
+          combo_sku_id: string
+          created_at?: string
+          id?: string
+          quantidade: number
+          variacao_id: string
+        }
+        Update: {
+          combo_sku_id?: string
+          created_at?: string
+          id?: string
+          quantidade?: number
+          variacao_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "combo_sku_itens_combo_sku_id_fkey"
+            columns: ["combo_sku_id"]
+            isOneToOne: false
+            referencedRelation: "combo_skus"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "combo_sku_itens_variacao_id_fkey"
+            columns: ["variacao_id"]
+            isOneToOne: false
+            referencedRelation: "product_variations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      combo_skus: {
+        Row: {
+          colors_label: string
+          combo_id: string
+          created_at: string
+          id: string
+          image_url: string | null
+          is_active: boolean
+          last_pushed_stock: number | null
+          last_synced_at: string | null
+          price: number
+          seller_sku: string
+          size_name: string
+          suggested_price: number
+          sync_error: string | null
+          sync_status: string
+          tiktok_sku_id: string | null
+          tiktok_stock: number | null
+          updated_at: string
+          wholesale_sum: number
+        }
+        Insert: {
+          colors_label: string
+          combo_id: string
+          created_at?: string
+          id?: string
+          image_url?: string | null
+          is_active?: boolean
+          last_pushed_stock?: number | null
+          last_synced_at?: string | null
+          price?: number
+          seller_sku: string
+          size_name: string
+          suggested_price?: number
+          sync_error?: string | null
+          sync_status?: string
+          tiktok_sku_id?: string | null
+          tiktok_stock?: number | null
+          updated_at?: string
+          wholesale_sum?: number
+        }
+        Update: {
+          colors_label?: string
+          combo_id?: string
+          created_at?: string
+          id?: string
+          image_url?: string | null
+          is_active?: boolean
+          last_pushed_stock?: number | null
+          last_synced_at?: string | null
+          price?: number
+          seller_sku?: string
+          size_name?: string
+          suggested_price?: number
+          sync_error?: string | null
+          sync_status?: string
+          tiktok_sku_id?: string | null
+          tiktok_stock?: number | null
+          updated_at?: string
+          wholesale_sum?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "combo_skus_combo_id_fkey"
+            columns: ["combo_id"]
+            isOneToOne: false
+            referencedRelation: "combos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      combos: {
+        Row: {
+          allowed_colors: string[]
+          allowed_sizes: string[]
+          created_at: string
+          created_by: string | null
+          id: string
+          is_active: boolean
+          name: string
+          product_id: string
+          quantity: number
+          tiktok_product_id: string | null
+          tiktok_status: string | null
+          updated_at: string
+        }
+        Insert: {
+          allowed_colors?: string[]
+          allowed_sizes?: string[]
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          name: string
+          product_id: string
+          quantity: number
+          tiktok_product_id?: string | null
+          tiktok_status?: string | null
+          updated_at?: string
+        }
+        Update: {
+          allowed_colors?: string[]
+          allowed_sizes?: string[]
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_active?: boolean
+          name?: string
+          product_id?: string
+          quantity?: number
+          tiktok_product_id?: string | null
+          tiktok_status?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "combos_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       conversation_members: {
         Row: {
           conversation_id: string
@@ -3551,11 +3714,13 @@ export type Database = {
           id: string
           items_count: number
           local_status: string | null
+          needs_stock_check: boolean
           order_id: string | null
           pos_sale_id: string | null
           raw_payload: Json | null
           stock_deducted: boolean
           stock_deduction_skipped_reason: string | null
+          stock_movements: Json | null
           stock_restored: boolean
           sync_error: string | null
           sync_status: string
@@ -3571,11 +3736,13 @@ export type Database = {
           id?: string
           items_count?: number
           local_status?: string | null
+          needs_stock_check?: boolean
           order_id?: string | null
           pos_sale_id?: string | null
           raw_payload?: Json | null
           stock_deducted?: boolean
           stock_deduction_skipped_reason?: string | null
+          stock_movements?: Json | null
           stock_restored?: boolean
           sync_error?: string | null
           sync_status?: string
@@ -3591,11 +3758,13 @@ export type Database = {
           id?: string
           items_count?: number
           local_status?: string | null
+          needs_stock_check?: boolean
           order_id?: string | null
           pos_sale_id?: string | null
           raw_payload?: Json | null
           stock_deducted?: boolean
           stock_deduction_skipped_reason?: string | null
+          stock_movements?: Json | null
           stock_restored?: boolean
           sync_error?: string | null
           sync_status?: string
@@ -4157,6 +4326,21 @@ export type Database = {
       }
     }
     Functions: {
+      adjust_store_stock_internal: {
+        Args: {
+          _allow_negative?: boolean
+          _delta: number
+          _product_id: string
+          _skip_tiktok_sync?: boolean
+          _store_id: string
+          _variation_id: string
+        }
+        Returns: {
+          after_qty: number
+          before_qty: number
+          row_created: boolean
+        }[]
+      }
       birthday_date_in_year: {
         Args: { _birthday: string; _year: number }
         Returns: string

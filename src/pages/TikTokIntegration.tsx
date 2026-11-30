@@ -32,6 +32,7 @@ import {
 } from '@/services/tiktokService';
 import TikTokMappingsTab from '@/components/tiktok/TikTokMappingsTab';
 import TikTokPublishTab from '@/components/tiktok/TikTokPublishTab';
+import TikTokCombosTab from '@/components/tiktok/TikTokCombosTab';
 import {
   Loader2,
   RefreshCw,
@@ -541,9 +542,10 @@ export default function TikTokIntegration() {
         </Card>
 
         <Tabs defaultValue="products">
-          <TabsList>
+          <TabsList className="flex-wrap h-auto">
             <TabsTrigger value="products">Vínculos ({productMappings.length})</TabsTrigger>
             <TabsTrigger value="publish">Publicar no TikTok</TabsTrigger>
+            <TabsTrigger value="combos">Combos</TabsTrigger>
             <TabsTrigger value="orders">Pedidos ({orderMappings.length})</TabsTrigger>
             <TabsTrigger value="logs">Histórico ({logs.length})</TabsTrigger>
           </TabsList>
@@ -554,6 +556,10 @@ export default function TikTokIntegration() {
 
           <TabsContent value="publish">
             <TikTokPublishTab config={config} stockStoreName={stockStoreName} mappings={productMappings} onPublished={loadAll} />
+          </TabsContent>
+
+          <TabsContent value="combos">
+            <TikTokCombosTab config={config} stockStoreName={stockStoreName} onRefreshAll={loadAll} />
           </TabsContent>
 
           <TabsContent value="orders">
@@ -618,17 +624,33 @@ export default function TikTokIntegration() {
                           </TableCell>
                           <TableCell>{o.total != null ? o.total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—'}</TableCell>
                           <TableCell className="text-xs">
-                            {o.stock_restored ? (
-                              <span>Devolvido</span>
-                            ) : o.stock_deducted ? (
-                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">Baixado</span>
-                            ) : o.stock_deduction_skipped_reason ? (
-                              <span className="text-amber-700 dark:text-amber-400">
-                                Sem baixa ({o.stock_deduction_skipped_reason})
-                              </span>
-                            ) : (
-                              <span>Pendente</span>
-                            )}
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1">
+                                {o.stock_restored ? (
+                                  <span>Devolvido</span>
+                                ) : o.stock_deducted ? (
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">Baixado</span>
+                                ) : o.stock_deduction_skipped_reason ? (
+                                  <span className="text-amber-700 dark:text-amber-400">
+                                    Sem baixa ({o.stock_deduction_skipped_reason})
+                                  </span>
+                                ) : (
+                                  <span>Pendente</span>
+                                )}
+                                {o.needs_stock_check && (
+                                  <Badge variant="destructive" className="text-[10px]">Conferir estoque</Badge>
+                                )}
+                              </div>
+                              {Array.isArray(o.stock_movements) && o.stock_movements.length > 0 && (
+                                <div className="text-[11px] text-muted-foreground space-y-0.5">
+                                  {o.stock_movements.map((m, idx) => (
+                                    <div key={idx} className={m.shortage ? 'text-destructive font-medium' : undefined}>
+                                      {m.quantity}× {m.label} ({m.before_qty}→{m.after_qty})
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">
                             {new Date(o.tiktok_created_at || o.created_at).toLocaleString('pt-BR')}

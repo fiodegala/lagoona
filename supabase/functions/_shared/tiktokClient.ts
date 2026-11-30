@@ -7,6 +7,11 @@ import {
   normalizeTikTokOrderTotal,
   shouldDeductStockForTikTokOrder,
 } from "./tiktokOrderRules.ts";
+import {
+  calculateComboStock,
+  expandComboOrderPieceDemands,
+  type ComboOrderMovement,
+} from "./tiktokComboRules.ts";
 
 export { corsHeaders };
 
@@ -599,6 +604,153 @@ export async function pushStockForMappings(
   return { processed, failed, skipped, skipped_non_updatable: skippedNonUpdatable, errors, diff };
 }
 
+export interface ComboSkuSyncInput {
+  id: string;
+  combo_id: string;
+  tiktok_product_id: string;
+  tiktok_sku_id: string;
+  seller_sku: string;
+  tiktok_status?: string | null;
+  last_pushed_stock?: number | null;
+  tiktok_stock?: number | null;
+  recipe: Array<{ variacao_id: string; product_id: string; quantidade: number }>;
+}
+
+/** Pushes recalculated combo stock (min floor(stock / qty) in stock_store_id) to TikTok Shop. */
+export async function pushComboStockForSkus(
+  supabase: any,
+  ctx: TikTokContext,
+  comboSkus: ComboSkuSyncInput[],
+  opts: { onlyChanged?: boolean; logType?: string; includeNonUpdatable?: boolean } = {},
+) {
+  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
+  const valid = comboSkus.filter((cs) => {
+    if (!cs.tiktok_product_id || !cs.tiktok_sku_id || !cs.recipe?.length) return false;
+    if (!opts.includeNonUpdatable && !isUpdatableTikTokStatus(cs.tiktok_status)) return false;
+    return true;
+  });
+  if (valid.length === 0) {
+    return { processed: 0, failed: 0, skipped: 0, errors: [] as string[] };
+  }
+
+  const productIds = Array.from(
+    new Set(valid.flatMap((cs) => cs.recipe.map((r) => r.product_id)).filter(Boolean)),
+  );
+  const stockMap = await getStoreStockMap(supabase, stockStoreId, productIds);
+  const warehouseId = await getDefaultWarehouseId(ctx, supabase);
+
+  const grouped = new Map<
+    string,
+    {
+      skus: Array<{ id: string; inventory: Array<Record<string, unknown>> }>;
+      rows: Array<{ id: string; skuId: string; sellerSku: string; qty: number }>;
+    }
+  >();
+  let skipped = 0;
+
+  for (const cs of valid) {
+    const qty = calculateComboStock(
+      cs.recipe.map((r) => ({
+        quantidade: r.quantidade,
+        stock: stockMap.get(`${r.product_id}:${r.variacao_id}`) ?? 0,
+      })),
+    );
+    if (opts.onlyChanged && cs.last_pushed_stock !== null && cs.last_pushed_stock !== undefined && cs.last_pushed_stock === qty) {
+      skipped++;
+      continue;
+    }
+    const entry = grouped.get(cs.tiktok_product_id) || { skus: [], rows: [] };
+    entry.skus.push({
+      id: String(cs.tiktok_sku_id),
+      inventory: [warehouseId ? { warehouse_id: warehouseId, quantity: qty } : { quantity: qty }],
+    });
+    entry.rows.push({
+      id: cs.id,
+      skuId: String(cs.tiktok_sku_id),
+      sellerSku: cs.seller_sku,
+      qty,
+    });
+    grouped.set(cs.tiktok_product_id, entry);
+  }
+
+  let processed = 0;
+  let failed = 0;
+  const errors: string[] = [];
+  const entries = Array.from(grouped.entries());
+
+  for (let i = 0; i < entries.length; i += 5) {
+    const batch = entries.slice(i, i + 5);
+    await Promise.all(
+      batch.map(async ([tiktokProductId, entry]) => {
+        try {
+          const resp = await tiktokRequest(ctx, "POST", `/product/202309/products/${tiktokProductId}/inventory/update`, {
+            body: { skus: entry.skus },
+            supabase,
+          });
+          const perSkuErr = new Map<string, string>();
+          for (const e of Array.isArray(resp?.errors) ? resp.errors : []) {
+            const sid = String(e?.detail?.sku_id || e?.sku_id || "");
+            const emsg = String(e?.message || e?.detail?.extra_errors?.[0]?.message || JSON.stringify(e));
+            if (sid) perSkuErr.set(sid, emsg);
+          }
+          const nowIso = new Date().toISOString();
+          for (let j = 0; j < entry.rows.length; j += 25) {
+            const chunk = entry.rows.slice(j, j + 25);
+            await Promise.all(
+              chunk.map(async (r) => {
+                const skuErr = perSkuErr.get(r.skuId);
+                if (skuErr) {
+                  failed++;
+                  errors.push(`Combo ${tiktokProductId} SKU ${r.sellerSku}: ${skuErr}`);
+                  await supabase
+                    .from("combo_skus")
+                    .update({ sync_status: "error", sync_error: skuErr.slice(0, 500) })
+                    .eq("id", r.id);
+                } else {
+                  processed++;
+                  await supabase
+                    .from("combo_skus")
+                    .update({
+                      sync_status: "synced",
+                      sync_error: null,
+                      last_pushed_stock: r.qty,
+                      tiktok_stock: r.qty,
+                      last_synced_at: nowIso,
+                    })
+                    .eq("id", r.id);
+                }
+              }),
+            );
+          }
+        } catch (err) {
+          failed += entry.skus.length;
+          const msg = String((err as Error)?.message || err);
+          errors.push(`Combo ${tiktokProductId}: ${msg}`);
+          await supabase
+            .from("combo_skus")
+            .update({ sync_status: "error", sync_error: msg.slice(0, 500) })
+            .in("id", entry.rows.map((r) => r.id));
+        }
+      }),
+    );
+  }
+
+  if (opts.logType && (processed > 0 || failed > 0)) {
+    await logSync(
+      supabase,
+      opts.logType,
+      "outbound",
+      failed > 0 ? (processed > 0 ? "partial" : "error") : "success",
+      processed,
+      failed,
+      `${processed} SKU(s) de combo atualizados no TikTok${failed > 0 ? `, ${failed} falha(s)` : ""}`,
+      errors.length ? { errors: errors.slice(0, 20) } : null,
+    );
+  }
+
+  return { processed, failed, skipped, errors };
+}
+
 /** Deducts or restores stock strictly on the configured stock store. */
 async function adjustStoreStock(
   supabase: any,
@@ -661,6 +813,8 @@ export interface UpsertTikTokOrderResult {
   stock_deducted: boolean;
   stock_restored: boolean;
   stock_deduction_skipped_reason: string | null;
+  needs_stock_check: boolean;
+  stock_movements: ComboOrderMovement[];
   items: Array<{
     name: string;
     sku: string | null;
@@ -668,6 +822,7 @@ export interface UpsertTikTokOrderResult {
     unit_price: number;
     total: number;
     linked: boolean;
+    is_combo?: boolean;
   }>;
 }
 
@@ -684,7 +839,7 @@ export async function upsertTikTokOrder(
   supabase: any,
   config: any,
   o: any,
-  opts?: { forceCancelReason?: string | null },
+  opts?: { forceCancelReason?: string | null; skipStockSyncTrigger?: boolean },
 ): Promise<UpsertTikTokOrderResult> {
   const tiktokOrderId = String(o?.id || "").trim();
   if (!tiktokOrderId) throw new Error("Pedido TikTok sem ID.");
@@ -733,8 +888,100 @@ export async function upsertTikTokOrder(
 
   const items = Array.from(groupedMap.values());
 
-  // Resolve local product_id / variation_id via tiktok_product_mappings or SKU fallback
+  // Resolve combo SKUs first (unitary recipe deduction), then simple SKUs via tiktok_product_mappings / SKU fallback
+  const comboOrderItems: Array<{
+    boughtQty: number;
+    combo_id: string;
+    combo_sku_id: string;
+    combo_seller_sku: string;
+    product_id: string;
+    recipe: Array<{ variacao_id: string; quantidade: number; sku: string | null; label: string }>;
+  }> = [];
+
+  const lookupComboSku = async (tiktokSkuId: string | null, sellerSku: string | null) => {
+    let comboSku: any = null;
+    if (tiktokSkuId) {
+      const { data } = await supabase
+        .from("combo_skus")
+        .select("id, combo_id, seller_sku, size_name, colors_label, combos(id, name, product_id, products(name))")
+        .eq("tiktok_sku_id", tiktokSkuId)
+        .limit(1)
+        .maybeSingle();
+      if (data) comboSku = data;
+    }
+    if (!comboSku && sellerSku) {
+      const { data } = await supabase
+        .from("combo_skus")
+        .select("id, combo_id, seller_sku, size_name, colors_label, combos(id, name, product_id, products(name))")
+        .ilike("seller_sku", sellerSku)
+        .limit(1)
+        .maybeSingle();
+      if (data) comboSku = data;
+    }
+    return comboSku;
+  };
+
   for (const item of items) {
+    const comboSku = await lookupComboSku(item.tiktok_sku_id, item.sku);
+    if (comboSku?.combos?.product_id) {
+      const { data: recipeRows } = await supabase
+        .from("combo_sku_itens")
+        .select("variacao_id, quantidade, product_variations(id, sku, product_id)")
+        .eq("combo_sku_id", comboSku.id);
+
+      const varIds = (recipeRows || []).map((r: any) => r.variacao_id).filter(Boolean);
+      const attrLabelByVar = new Map<string, string>();
+      if (varIds.length > 0) {
+        const { data: pvv } = await supabase
+          .from("product_variation_values")
+          .select("variation_id, product_attribute_values(value, product_attributes(name))")
+          .in("variation_id", varIds);
+        const groupedAttrs = new Map<string, { cor?: string; tam?: string }>();
+        for (const row of pvv || []) {
+          const an = String(row.product_attribute_values?.product_attributes?.name || "").toUpperCase();
+          const val = String(row.product_attribute_values?.value || "").trim();
+          if (!val) continue;
+          const cur = groupedAttrs.get(row.variation_id) || {};
+          if (an.startsWith("COR")) cur.cor = val;
+          else if (an.startsWith("TAM")) cur.tam = val;
+          groupedAttrs.set(row.variation_id, cur);
+        }
+        for (const [vid, g] of groupedAttrs.entries()) {
+          attrLabelByVar.set(vid, [g.cor, g.tam].filter(Boolean).join(" / "));
+        }
+      }
+
+      const baseProdName = comboSku.combos.products?.name || comboSku.combos.name;
+      const recipe = (recipeRows || []).map((r: any) => {
+        const attrPart = attrLabelByVar.get(r.variacao_id);
+        const label = attrPart ? `${baseProdName} — ${attrPart}` : `${baseProdName} (${r.product_variations?.sku || r.variacao_id.slice(0, 8)})`;
+        return {
+          variacao_id: r.variacao_id,
+          quantidade: Number(r.quantidade || 1),
+          sku: r.product_variations?.sku ?? null,
+          label,
+        };
+      });
+
+      item.product_id = comboSku.combos.product_id;
+      item.variation_id = null;
+      item.is_combo = true;
+      item.combo_id = comboSku.combo_id;
+      item.combo_sku_id = comboSku.id;
+      item.combo_seller_sku = comboSku.seller_sku;
+      item.combo_recipe = recipe;
+
+      comboOrderItems.push({
+        boughtQty: item.quantity,
+        combo_id: comboSku.combo_id,
+        combo_sku_id: comboSku.id,
+        combo_seller_sku: comboSku.seller_sku,
+        product_id: comboSku.combos.product_id,
+        recipe,
+      });
+      continue;
+    }
+
     if (item.tiktok_sku_id) {
       const { data: map } = await supabase
         .from("tiktok_product_mappings")
@@ -776,7 +1023,7 @@ export async function upsertTikTokOrder(
 
   const { data: existing } = await supabase
     .from("tiktok_order_mappings")
-    .select("id, pos_sale_id, order_id, tiktok_status, local_status, stock_deducted, stock_restored, sync_status, sync_error, stock_deduction_skipped_reason")
+    .select("id, pos_sale_id, order_id, tiktok_status, local_status, stock_deducted, stock_restored, sync_status, sync_error, stock_deduction_skipped_reason, needs_stock_check, stock_movements")
     .eq("tiktok_order_id", tiktokOrderId)
     .maybeSingle();
 
@@ -787,7 +1034,136 @@ export async function upsertTikTokOrder(
     unit_price: i.unit_price,
     total: i.total,
     linked: Boolean(i.product_id),
+    ...(i.is_combo ? { is_combo: true } : {}),
   }));
+
+  const simpleItems = items.filter((i) => !i.is_combo);
+
+  const deductOrderStock = async (): Promise<{ movements: ComboOrderMovement[]; needsStockCheck: boolean }> => {
+    if (simpleItems.length > 0) {
+      await adjustStoreStock(supabase, stockStoreId, simpleItems, "deduct");
+    }
+    const movements: ComboOrderMovement[] = [];
+    let needsStockCheck = false;
+    const demands = expandComboOrderPieceDemands(comboOrderItems);
+    for (const d of demands) {
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc("adjust_store_stock_internal", {
+        _store_id: stockStoreId,
+        _product_id: d.product_id,
+        _variation_id: d.variation_id,
+        _delta: -d.quantity,
+        _allow_negative: true,
+        _skip_tiktok_sync: Boolean(opts?.skipStockSyncTrigger),
+      });
+      if (rpcErr) throw rpcErr;
+      const row = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+      const beforeQty = Number(row?.before_qty ?? 0);
+      const afterQty = Number(row?.after_qty ?? beforeQty - d.quantity);
+      const shortage = afterQty < 0;
+      if (shortage) needsStockCheck = true;
+      movements.push({
+        product_id: d.product_id,
+        variation_id: d.variation_id,
+        sku: d.sku,
+        label: d.label,
+        quantity: d.quantity,
+        before_qty: beforeQty,
+        after_qty: afterQty,
+        shortage,
+        is_combo: true,
+        combo_id: d.combo_id,
+        combo_sku_id: d.combo_sku_id,
+        combo_seller_sku: d.combo_seller_sku,
+      });
+    }
+    if (movements.length > 0) {
+      const summaryText = movements
+        .map((m) => `${m.quantity}× ${m.label} (${m.before_qty}→${m.after_qty})`)
+        .join("; ");
+      await logSync(
+        supabase,
+        "combo-order-stock",
+        "inbound",
+        needsStockCheck ? "partial" : "success",
+        movements.length,
+        0,
+        `Baixa de combo pedido #${tiktokOrderId}${needsStockCheck ? " — Conferir estoque" : ""}: ${summaryText}`,
+        {
+          tiktok_order_id: tiktokOrderId,
+          needs_stock_check: needsStockCheck,
+          stock_movements: movements,
+        },
+      );
+    }
+    return { movements, needsStockCheck };
+  };
+
+  const restoreOrderStock = async (recordedMovements: ComboOrderMovement[] | null | undefined) => {
+    if (simpleItems.length > 0) {
+      await adjustStoreStock(supabase, stockStoreId, simpleItems, "restore");
+    }
+    const comboMoves = Array.isArray(recordedMovements)
+      ? recordedMovements.filter((m) => m && m.is_combo && m.variation_id && m.quantity > 0)
+      : [];
+    const restoredList: Array<{ label: string; quantity: number; before_qty: number; after_qty: number }> = [];
+
+    if (comboMoves.length > 0) {
+      for (const m of comboMoves) {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc("adjust_store_stock_internal", {
+          _store_id: stockStoreId,
+          _product_id: m.product_id,
+          _variation_id: m.variation_id,
+          _delta: m.quantity,
+          _allow_negative: true,
+          _skip_tiktok_sync: Boolean(opts?.skipStockSyncTrigger),
+        });
+        if (rpcErr) throw rpcErr;
+        const row = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+        restoredList.push({
+          label: m.label,
+          quantity: m.quantity,
+          before_qty: Number(row?.before_qty ?? 0),
+          after_qty: Number(row?.after_qty ?? 0),
+        });
+      }
+    } else if (comboOrderItems.length > 0) {
+      const demands = expandComboOrderPieceDemands(comboOrderItems);
+      for (const d of demands) {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc("adjust_store_stock_internal", {
+          _store_id: stockStoreId,
+          _product_id: d.product_id,
+          _variation_id: d.variation_id,
+          _delta: d.quantity,
+          _allow_negative: true,
+          _skip_tiktok_sync: Boolean(opts?.skipStockSyncTrigger),
+        });
+        if (rpcErr) throw rpcErr;
+        const row = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+        restoredList.push({
+          label: d.label,
+          quantity: d.quantity,
+          before_qty: Number(row?.before_qty ?? 0),
+          after_qty: Number(row?.after_qty ?? 0),
+        });
+      }
+    }
+
+    if (restoredList.length > 0) {
+      const summaryText = restoredList
+        .map((r) => `+${r.quantity}× ${r.label} (${r.before_qty}→${r.after_qty})`)
+        .join("; ");
+      await logSync(
+        supabase,
+        "combo-order-restore",
+        "inbound",
+        "success",
+        restoredList.length,
+        0,
+        `Devolução de combo pedido #${tiktokOrderId}: ${summaryText}`,
+        { tiktok_order_id: tiktokOrderId, restored: restoredList },
+      );
+    }
+  };
 
   const recordOrderFailure = async (errMsg: string) => {
     const payload = {
@@ -878,6 +1254,8 @@ export async function upsertTikTokOrder(
       let stockDeducted = !!existing.stock_deducted;
       let stockRestored = !!existing.stock_restored;
       let stockSkippedReason: string | null = existing.stock_deduction_skipped_reason ?? null;
+      let needsStockCheck = Boolean(existing.needs_stock_check);
+      let stockMovements: ComboOrderMovement[] = Array.isArray(existing.stock_movements) ? existing.stock_movements : [];
 
       // Transitioned from UNPAID/error -> paid: create pos_sales and deduct stock only if created after activation
       if (isPaidActive && !posSaleId) {
@@ -890,9 +1268,28 @@ export async function upsertTikTokOrder(
             stockDeducted = true;
             stockSkippedReason = null;
           } else if (stockDecision.shouldDeduct) {
-            await adjustStoreStock(supabase, stockStoreId, items, "deduct");
+            const dedRes = await deductOrderStock();
+            stockMovements = dedRes.movements;
+            needsStockCheck = dedRes.needsStockCheck;
             stockDeducted = true;
             stockSkippedReason = null;
+            if (posSaleId && stockMovements.length > 0) {
+              await supabase
+                .from("pos_sales")
+                .update({
+                  payment_details: {
+                    source: "tiktok_shop",
+                    channel: "tiktok",
+                    tiktok_order_id: tiktokOrderId,
+                    tiktok_status: tiktokStatus,
+                    tracking_number: o?.tracking_number || null,
+                    stock_deducted: true,
+                    needs_stock_check: needsStockCheck,
+                    stock_movements: stockMovements,
+                  },
+                })
+                .eq("id", posSaleId);
+            }
           } else {
             stockSkippedReason = stockDecision.reason;
           }
@@ -913,7 +1310,7 @@ export async function upsertTikTokOrder(
             .neq("status", "cancelled");
         }
         if (stockDeducted && !stockRestored) {
-          await adjustStoreStock(supabase, stockStoreId, items, "restore");
+          await restoreOrderStock(stockMovements);
           stockRestored = true;
           changed = true;
         }
@@ -935,6 +1332,8 @@ export async function upsertTikTokOrder(
             sync_error: null,
             tiktok_created_at: createdIso,
             stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+            needs_stock_check: needsStockCheck,
+            stock_movements: stockMovements.length > 0 ? stockMovements : existing.stock_movements ?? null,
             raw_payload: o,
           })
           .eq("id", existing.id);
@@ -951,6 +1350,8 @@ export async function upsertTikTokOrder(
           stock_deducted: stockDeducted,
           stock_restored: stockRestored,
           stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+          needs_stock_check: needsStockCheck,
+          stock_movements: stockMovements,
           items: itemSummary,
         };
       }
@@ -966,6 +1367,8 @@ export async function upsertTikTokOrder(
         stock_deducted: stockDeducted,
         stock_restored: stockRestored,
         stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+        needs_stock_check: needsStockCheck,
+        stock_movements: stockMovements,
         items: itemSummary,
       };
     }
@@ -974,6 +1377,8 @@ export async function upsertTikTokOrder(
     let posSaleId: string | null = null;
     let stockDeducted = false;
     let stockSkippedReason: string | null = isPaidActive ? stockDecision.reason : null;
+    let needsStockCheck = false;
+    let stockMovements: ComboOrderMovement[] = [];
 
     if (isPaidActive) {
       const { posSaleId: resolvedSaleId, createdNow, existingSaleStockDeducted } = await createPosSaleIfMissing();
@@ -983,9 +1388,28 @@ export async function upsertTikTokOrder(
         stockDeducted = true;
         stockSkippedReason = null;
       } else if (stockDecision.shouldDeduct) {
-        await adjustStoreStock(supabase, stockStoreId, items, "deduct");
+        const dedRes = await deductOrderStock();
+        stockMovements = dedRes.movements;
+        needsStockCheck = dedRes.needsStockCheck;
         stockDeducted = true;
         stockSkippedReason = null;
+        if (posSaleId && stockMovements.length > 0) {
+          await supabase
+            .from("pos_sales")
+            .update({
+              payment_details: {
+                source: "tiktok_shop",
+                channel: "tiktok",
+                tiktok_order_id: tiktokOrderId,
+                tiktok_status: tiktokStatus,
+                tracking_number: o?.tracking_number || null,
+                stock_deducted: true,
+                needs_stock_check: needsStockCheck,
+                stock_movements: stockMovements,
+              },
+            })
+            .eq("id", posSaleId);
+        }
       } else {
         stockDeducted = false;
         stockSkippedReason = stockDecision.reason;
@@ -1006,6 +1430,8 @@ export async function upsertTikTokOrder(
       sync_error: null,
       tiktok_created_at: createdIso,
       stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+      needs_stock_check: needsStockCheck,
+      stock_movements: stockMovements.length > 0 ? stockMovements : null,
       raw_payload: o,
     });
     if (mapErr) throw mapErr;
@@ -1022,6 +1448,8 @@ export async function upsertTikTokOrder(
       stock_deducted: stockDeducted,
       stock_restored: false,
       stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+      needs_stock_check: needsStockCheck,
+      stock_movements: stockMovements,
       items: itemSummary,
     };
   } catch (err) {

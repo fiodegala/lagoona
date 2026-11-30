@@ -1,6 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 
 import type { SuggestedMatch } from '@/lib/tiktokSmartMatch';
+import type { ComboOrderMovement } from '@/lib/tiktokComboRules';
 
 export interface TikTokConfig {
   id: string;
@@ -77,6 +78,8 @@ export interface TikTokOrderMapping {
   sync_error?: string | null;
   tiktok_created_at?: string | null;
   stock_deduction_skipped_reason?: string | null;
+  needs_stock_check?: boolean;
+  stock_movements?: ComboOrderMovement[] | null;
   created_at: string;
 }
 
@@ -221,6 +224,21 @@ export const tiktokService = {
     productIds: string[],
     overrides?: { save_mode?: 'LISTING' | 'DRAFT'; weight_kg?: number; length_cm?: number; width_cm?: number; height_cm?: number },
   ) => callTikTok<TikTokPublishResult>('publish-products', { product_ids: productIds, ...overrides }),
+  publishCombo: (
+    comboId: string,
+    overrides?: { save_mode?: 'LISTING' | 'DRAFT'; weight_kg?: number; length_cm?: number; width_cm?: number; height_cm?: number },
+  ) =>
+    callTikTok<{
+      skipped: boolean;
+      reason?: string;
+      combo_id: string;
+      combo_name?: string;
+      tiktok_product_id: string;
+      tiktok_status: string | null;
+      skus_created?: number;
+    }>('publish-combo', { combo_id: comboId, ...overrides }),
+  pushComboStock: (opts?: { combo_id?: string; only_changed?: boolean }) =>
+    callTikTok<{ processed: number; failed: number; skipped: number; errors: string[] }>('push-combo-stock', opts || {}),
   linkMapping: (mappingId: string, productId: string, variationId: string | null, fromSuggestion?: boolean) =>
     callTikTok<TikTokProductMapping>('link-mapping', {
       mapping_id: mappingId,
