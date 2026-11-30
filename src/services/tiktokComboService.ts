@@ -44,6 +44,8 @@ export interface ComboSkuDetailRow {
   sync_status: string;
   sync_error: string | null;
   calculated_stock: number;
+  unit_cost: number | null;
+  cost_sum: number | null;
   recipe: Array<{
     variacao_id: string;
     quantidade: number;
@@ -59,6 +61,7 @@ export interface BaseProductForCombo {
   name: string;
   price: number;
   wholesale_price: number | null;
+  cost_price: number | null;
   image_url: string | null;
   sizes: string[];
   colors: string[];
@@ -85,7 +88,7 @@ export async function loadProductVariationsForCombo(
 ): Promise<BaseProductForCombo> {
   const { data: prod, error: pErr } = await supabase
     .from('products')
-    .select('id, name, price, wholesale_price, image_url')
+    .select('id, name, price, wholesale_price, cost_price, image_url')
     .eq('id', productId)
     .single();
   if (pErr || !prod) throw new Error('Produto não encontrado.');
@@ -157,6 +160,7 @@ export async function loadProductVariationsForCombo(
     name: prod.name,
     price: Number(prod.price || 0),
     wholesale_price: prod.wholesale_price != null ? Number(prod.wholesale_price) : null,
+    cost_price: prod.cost_price != null && Number(prod.cost_price) > 0 ? Number(prod.cost_price) : null,
     image_url: prod.image_url ?? null,
     sizes: sortSizes(Array.from(sizeSet)),
     colors: Array.from(colorSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
@@ -364,8 +368,8 @@ export async function loadComboSkuDetails(
         .from('combo_skus')
         .select('*')
         .eq('combo_id', comboId)
-        .order('size_name', { ascending: true })
-        .order('seller_sku', { ascending: true })
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
         .range(from, to),
     ),
   ]);
@@ -398,6 +402,9 @@ export async function loadComboSkuDetails(
 
   return skus.map((s) => {
     const recipe = (itemsBySku.get(s.id) || []).sort((a, b) => b.quantidade - a.quantidade);
+    const totalPieces = recipe.reduce((sum, it) => sum + it.quantidade, 0);
+    const unitCost = baseProd.cost_price;
+    const costSum = unitCost != null ? Number((unitCost * totalPieces).toFixed(2)) : null;
     return {
       id: s.id,
       combo_id: s.combo_id,
@@ -415,8 +422,17 @@ export async function loadComboSkuDetails(
       sync_status: s.sync_status || 'draft',
       sync_error: s.sync_error || null,
       calculated_stock: calculateComboStock(recipe),
+      unit_cost: unitCost,
+      cost_sum: costSum,
       recipe,
     };
+  }).sort((a, b) => {
+    const sizeOrder = sortSizes([a.size_name, b.size_name]);
+    if (a.size_name !== b.size_name) return sizeOrder[0] === a.size_name ? -1 : 1;
+    const aPre = a.recipe.find((r) => r.color.toUpperCase() === 'PRETO')?.quantidade ?? -1;
+    const bPre = b.recipe.find((r) => r.color.toUpperCase() === 'PRETO')?.quantidade ?? -1;
+    if (aPre !== bPre) return bPre - aPre;
+    return a.seller_sku.localeCompare(b.seller_sku, 'pt-BR');
   });
 }
 

@@ -292,6 +292,7 @@ export function generateComboOptions(params: {
   allowedSizes: string[];
   allowedColors: string[];
   existingSellerSkus?: Set<string>;
+  fixedPrice?: number | null;
 }): GeneratedComboOption[] {
   const qty = Math.max(2, Math.min(20, Math.floor(params.quantity || 2)));
   const allowedSizeSet = new Set(params.allowedSizes.map((s) => stripAccentsUpper(s)));
@@ -370,7 +371,7 @@ export function generateComboOptions(params: {
         }
         const parts = Array.from(counts.entries())
           .map(([cKey, count]) => ({ cKey, count }))
-          .sort((a, b) => b.count - a.count || compareColors(a.cKey, b.cKey));
+          .sort((a, b) => compareColors(a.cKey, b.cKey));
         rawCombos.push(parts);
         return;
       }
@@ -382,19 +383,23 @@ export function generateComboOptions(params: {
     };
     walk(0, qty);
 
-    // Sort combinations so solids (3x) come first, then 2+1, then 1+1+1
-    rawCombos.sort((a, b) => {
-      const maxDiff = (b[0]?.count || 0) - (a[0]?.count || 0);
-      if (maxDiff !== 0) return maxDiff;
-      const lenDiff = a.length - b.length;
-      if (lenDiff !== 0) return lenDiff;
-      for (let i = 0; i < a.length; i++) {
-        const cmp = compareColors(a[i].cKey, b[i].cKey);
-        if (cmp !== 0) return cmp;
-        if (a[i].count !== b[i].count) return b[i].count - a[i].count;
-      }
-      return 0;
-    });
+    // For 2 colors, keep the natural progression (e.g. 4A; 3A+1B; 2A+2B; 1A+3B; 4B).
+    // For 3+ colors, sort solids first, then splits.
+    if (sizeColorKeys.length > 2) {
+      rawCombos.sort((a, b) => {
+        const maxA = Math.max(...a.map((x) => x.count));
+        const maxB = Math.max(...b.map((x) => x.count));
+        if (maxB !== maxA) return maxB - maxA;
+        const lenDiff = a.length - b.length;
+        if (lenDiff !== 0) return lenDiff;
+        for (let i = 0; i < a.length; i++) {
+          const cmp = compareColors(a[i].cKey, b[i].cKey);
+          if (cmp !== 0) return cmp;
+          if (a[i].count !== b[i].count) return b[i].count - a[i].count;
+        }
+        return 0;
+      });
+    }
 
     const cleanSizeCode = stripAccentsUpper(sizeDisplay).replace(/[^A-Z0-9]/g, '') || 'U';
 
@@ -445,6 +450,8 @@ export function generateComboOptions(params: {
 
       const roundedWholesale = Number(wholesaleSum.toFixed(2));
       const suggestedPrice = calculateComboSuggestedPrice(roundedWholesale);
+      const hasFixed = typeof params.fixedPrice === 'number' && Number.isFinite(params.fixedPrice) && params.fixedPrice > 0;
+      const finalPrice = hasFixed ? Number(params.fixedPrice!.toFixed(2)) : suggestedPrice;
       const calculatedStock = calculateComboStock(recipe);
 
       options.push({
@@ -453,7 +460,7 @@ export function generateComboOptions(params: {
         colors_label: colorsLabel,
         wholesale_sum: roundedWholesale,
         suggested_price: suggestedPrice,
-        price: suggestedPrice,
+        price: finalPrice,
         calculated_stock: calculatedStock,
         image_url: chosenImg || safeProductImage,
         recipe,

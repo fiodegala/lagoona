@@ -247,7 +247,7 @@ export default function TikTokComboSkusModal({ combo, stockStoreId, stockStoreNa
                   <TableHead>SKU / Opção</TableHead>
                   <TableHead>Receita ({stockStoreName})</TableHead>
                   <TableHead>Estoque kit</TableHead>
-                  <TableHead>Sugerido / Sobra</TableHead>
+                  <TableHead>Sugerido / Sobra / Lucro</TableHead>
                   <TableHead>Preço venda</TableHead>
                 </TableRow>
               </TableHeader>
@@ -257,7 +257,8 @@ export default function TikTokComboSkusModal({ combo, stockStoreId, stockStoreNa
                 )}
                 {pageRows.map((r) => {
                   const currentPrice = editingPrices[r.id] !== undefined ? Number(editingPrices[r.id].replace(',', '.')) || r.price : r.price;
-                  const net = calculateComboNetProceeds(currentPrice).net;
+                  const fee = calculateComboNetProceeds(currentPrice);
+                  const profit = r.cost_sum != null ? fee.net - r.cost_sum : null;
                   return (
                     <TableRow key={r.id} className={!r.is_active ? 'opacity-50' : undefined}>
                       <TableCell>
@@ -282,8 +283,24 @@ export default function TikTokComboSkusModal({ combo, stockStoreId, stockStoreNa
                         )}
                       </TableCell>
                       <TableCell className="text-xs">
-                        <div>{fmtBRL(r.suggested_price)}</div>
-                        <div className="text-muted-foreground">Atacado: {fmtBRL(r.wholesale_sum)} · Sobra: {fmtBRL(net)}</div>
+                        <div>
+                          Sugerido: <strong>{fmtBRL(r.suggested_price)}</strong>{' '}
+                          <span className="text-muted-foreground">(atacado {fmtBRL(r.wholesale_sum)})</span>
+                        </div>
+                        <div>
+                          Sobra no bolso: <strong>{fmtBRL(fee.net)}</strong>{' '}
+                          <span className="text-muted-foreground">
+                            (taxas: {fmtBRL(fee.totalDeductions)} = com. {Math.round(fee.commissionRate * 100)}% + frete 6% + fixa {fmtBRL(fee.fixedFee)} + imp. 6% + afil. 10%)
+                          </span>
+                        </div>
+                        {r.cost_sum != null && profit != null && (
+                          <div>
+                            Custo: {fmtBRL(r.cost_sum)} · Lucro:{' '}
+                            <strong className={profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-destructive'}>
+                              {fmtBRL(profit)}
+                            </strong>
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1">

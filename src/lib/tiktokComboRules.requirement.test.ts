@@ -90,6 +90,43 @@ describe('Combos do TikTok Shop geram combinações de cores por tamanho com rec
       ]),
     ).toBe(0);
   });
+
+  it('Kit 4 peças com 2 cores (PRETO e OFF) gera 5 opções por tamanho na progressão exata e aceita preço fixo abaixo do sugerido', () => {
+    const options = generateComboOptions({
+      productName: 'CUECA FDG',
+      productWholesalePrice: 24.9,
+      productRetailPrice: 29.9,
+      productImageUrl: 'https://cdn.example.com/cueca.webp',
+      quantity: 4,
+      allowedSizes: ['P'],
+      allowedColors: ['PRETO', 'OFF'],
+      fixedPrice: 79.9,
+      variations: [
+        { id: 'v-pre-p', sku: null, color: 'PRETO', size: 'P', wholesale_price: 25, price: 29.9, image_url: null, stock: 80 },
+        { id: 'v-off-p', sku: null, color: 'OFF', size: 'P', wholesale_price: 24.9, price: 29.9, image_url: null, stock: 2 },
+      ],
+    });
+
+    expect(options.map((o) => o.colors_label)).toEqual([
+      '4 Pretas',
+      '3 Pretas + 1 Off',
+      '2 Pretas + 2 Off',
+      '1 Preta + 3 Off',
+      '4 Off',
+    ]);
+    expect(options.map((o) => o.seller_sku)).toEqual([
+      'KIT4-CUE-P-4PRE',
+      'KIT4-CUE-P-3PRE1OFF',
+      'KIT4-CUE-P-2PRE2OFF',
+      'KIT4-CUE-P-1PRE3OFF',
+      'KIT4-CUE-P-4OFF',
+    ]);
+    expect(options.map((o) => o.calculated_stock)).toEqual([20, 2, 1, 0, 0]);
+    expect(options.every((o) => o.price === 79.9)).toBe(true);
+    expect(options[0].suggested_price).toBe(147.9);
+    expect(options[4].suggested_price).toBe(146.9);
+    expect(calculateComboNetProceeds(79.9).net).toBeCloseTo(51.528, 3);
+  });
 });
 
 describe('Pedidos de combo no TikTok Shop dão baixa unitária multiplicada pela quantidade de kits comprados', () => {
