@@ -28,6 +28,7 @@ vi.mock('@/integrations/supabase/client', () => {
       from: (table: string) => {
         if (table === 'stores') {
           return makeChain([
+            { id: 'store-bs', name: 'Bernardo Sayão' },
             { id: 'store-online', name: 'Online' },
             { id: 'store-tiktok', name: 'TikTok Shop' },
           ]);
@@ -148,6 +149,31 @@ describe('A configuração do TikTok Shop separa Loja de estoque e Loja das vend
 
     fireEvent.click(screen.getByRole('button', { name: /Enviar estoque agora/i }));
     await waitFor(() => expect(tiktokService.pushStock).toHaveBeenCalledTimes(1));
+  });
+
+  it('Quando a loja de estoque configurada é Bernardo Sayão, a tela e a confirmação mostram Bernardo Sayão como origem do estoque', async () => {
+    vi.mocked(tiktokService.getConfig).mockResolvedValue({
+      ...baseConfig,
+      stock_store_id: 'store-bs',
+      is_active: false,
+      auto_sync_stock: false,
+      auto_import_orders: false,
+    });
+
+    render(
+      <MemoryRouter>
+        <TikTokIntegration />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText(/alterar estoque da loja Bernardo Sayão/i);
+    expect(screen.getByRole('switch', { name: /Integração ativa/i })).toHaveAttribute('data-state', 'unchecked');
+    expect(screen.getByRole('switch', { name: /Enviar estoque ao TikTok/i })).toHaveAttribute('data-state', 'unchecked');
+    expect(screen.getByRole('switch', { name: /Importar pedidos do TikTok/i })).toHaveAttribute('data-state', 'unchecked');
+
+    fireEvent.click(screen.getByRole('button', { name: /Enviar estoque/i }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Origem do estoque: Bernardo Sayão.');
   });
 });
 

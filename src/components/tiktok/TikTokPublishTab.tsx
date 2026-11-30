@@ -21,11 +21,12 @@ interface LocalProductRow {
 
 interface Props {
   config: TikTokConfig | null;
+  stockStoreName?: string;
   mappings: TikTokProductMapping[];
   onPublished: () => Promise<void>;
 }
 
-export default function TikTokPublishTab({ config, mappings, onPublished }: Props) {
+export default function TikTokPublishTab({ config, stockStoreName = 'Bernardo Sayão', mappings, onPublished }: Props) {
   const { toast } = useToast();
   const [products, setProducts] = useState<LocalProductRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,7 +45,7 @@ export default function TikTokPublishTab({ config, mappings, onPublished }: Prop
     (async () => {
       setLoading(true);
       try {
-        const stockStoreId = config?.stock_store_id || '8c5a3cf3-7f68-4cf7-b1fa-10ce6debf64e';
+        const stockStoreId = config?.stock_store_id || 'ad756bb1-e8ff-43a7-ac5c-c600ba7bd0e3';
         const fetchAllRows = async <T,>(
           buildQuery: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
         ) => {
@@ -185,7 +186,7 @@ export default function TikTokPublishTab({ config, mappings, onPublished }: Prop
                 <TableHead>Produto</TableHead>
                 <TableHead>Variações</TableHead>
                 <TableHead>Varejo</TableHead>
-                <TableHead>Est. Online</TableHead>
+                <TableHead>Est. ({stockStoreName})</TableHead>
                 <TableHead>TikTok</TableHead>
               </TableRow>
             </TableHeader>

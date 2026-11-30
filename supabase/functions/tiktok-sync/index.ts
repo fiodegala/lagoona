@@ -20,7 +20,7 @@ import {
   upsertTikTokOrder,
   logSync,
   safeEqual,
-  DEFAULT_ONLINE_STORE_ID,
+  DEFAULT_STOCK_STORE_ID,
   DEFAULT_TIKTOK_STORE_ID,
   type TikTokContext,
 } from "../_shared/tiktokClient.ts";
@@ -495,7 +495,7 @@ async function publishSingleProduct(
     height_cm?: number;
   },
 ) {
-  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_ONLINE_STORE_ID;
+  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
 
   const { data: product, error: prodErr } = await supabase
     .from("products")
@@ -808,10 +808,12 @@ async function flushStockQueue(supabase: any, ctx: TikTokContext) {
     return { skipped: true, reason: "Envio automático de estoque está desligado", processed: 0, failed: 0 };
   }
 
+  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
   const { data: queueRows, error } = await supabase
     .from("tiktok_stock_sync_queue")
     .select("id, product_id, variation_id, store_id, quantity")
     .is("processed_at", null)
+    .eq("store_id", stockStoreId)
     .order("queued_at", { ascending: true })
     .limit(100);
   if (error) throw error;
@@ -1006,7 +1008,7 @@ serve(async (req) => {
       case "save-config": {
         const current = ctx.config;
         const salesStoreId = body.sales_store_id ?? body.store_id ?? current.sales_store_id ?? DEFAULT_TIKTOK_STORE_ID;
-        const stockStoreId = body.stock_store_id ?? current.stock_store_id ?? DEFAULT_ONLINE_STORE_ID;
+        const stockStoreId = body.stock_store_id ?? current.stock_store_id ?? DEFAULT_STOCK_STORE_ID;
         const { data, error } = await supabase
           .from("tiktok_integration")
           .update({

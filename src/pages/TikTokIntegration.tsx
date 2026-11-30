@@ -158,7 +158,7 @@ export default function TikTokIntegration() {
     });
   };
 
-  const stockStoreName = stores.find((s) => s.id === config?.stock_store_id)?.name || 'Online';
+  const stockStoreName = stores.find((s) => s.id === config?.stock_store_id)?.name || 'Bernardo Sayão';
   const salesStoreName = stores.find((s) => s.id === (config?.sales_store_id || config?.store_id))?.name || 'TikTok Shop';
 
   if (loading) {
@@ -535,7 +535,7 @@ export default function TikTokIntegration() {
           </TabsContent>
 
           <TabsContent value="publish">
-            <TikTokPublishTab config={config} mappings={productMappings} onPublished={loadAll} />
+            <TikTokPublishTab config={config} stockStoreName={stockStoreName} mappings={productMappings} onPublished={loadAll} />
           </TabsContent>
 
           <TabsContent value="orders">
@@ -548,7 +548,7 @@ export default function TikTokIntegration() {
                       <TableHead>Cliente</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Total</TableHead>
-                      <TableHead>Estoque Online</TableHead>
+                      <TableHead>Estoque ({stockStoreName})</TableHead>
                       <TableHead>Importado em</TableHead>
                     </TableRow>
                   </TableHeader>

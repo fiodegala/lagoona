@@ -6,7 +6,7 @@ export { corsHeaders };
 export const TIKTOK_BASE = "https://open-api.tiktokglobalshop.com";
 export const TIKTOK_AUTH_BASE = "https://auth.tiktok-shops.com";
 
-export const DEFAULT_ONLINE_STORE_ID = "8c5a3cf3-7f68-4cf7-b1fa-10ce6debf64e";
+export const DEFAULT_STOCK_STORE_ID = "ad756bb1-e8ff-43a7-ac5c-c600ba7bd0e3";
 export const DEFAULT_TIKTOK_STORE_ID = "2e77df46-e984-4480-bb0c-a890ed57d7da";
 
 export const STATUS_MAP: Record<string, string> = {
@@ -145,7 +145,7 @@ export async function getConfig(supabase: any) {
     .insert({
       shop_id: envShopId || null,
       store_id: DEFAULT_TIKTOK_STORE_ID,
-      stock_store_id: DEFAULT_ONLINE_STORE_ID,
+      stock_store_id: DEFAULT_STOCK_STORE_ID,
       sales_store_id: DEFAULT_TIKTOK_STORE_ID,
       is_active: false,
       auto_sync_stock: false,
@@ -391,7 +391,7 @@ export async function getDefaultWarehouseId(ctx: TikTokContext, supabase?: any):
   }
 }
 
-/** Fetches Online store stock quantities for a list of (product_id, variation_id) pairs. */
+/** Fetches configured stock store quantities for a list of (product_id, variation_id) pairs. */
 export async function getStoreStockMap(
   supabase: any,
   storeId: string,
@@ -417,7 +417,7 @@ export async function getStoreStockMap(
   return map;
 }
 
-/** Pushes stock from the configured stock_store_id (Online) ONLY for explicitly linked SKUs. */
+/** Pushes stock from the configured stock_store_id ONLY for explicitly linked SKUs. */
 export async function pushStockForMappings(
   supabase: any,
   ctx: TikTokContext,
@@ -431,11 +431,18 @@ export async function pushStockForMappings(
   }>,
   opts: { onlyChanged?: boolean; logType?: string } = {},
 ) {
-  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_ONLINE_STORE_ID;
+  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
   const linked = mappings.filter((m) => m.product_id && m.tiktok_sku_id && m.tiktok_sku_id.trim() !== "");
   if (linked.length === 0) {
     return { processed: 0, failed: 0, skipped: 0, errors: [] as string[] };
   }
+
+  const { data: storeRow } = await supabase
+    .from("stores")
+    .select("name")
+    .eq("id", stockStoreId)
+    .maybeSingle();
+  const stockStoreName = storeRow?.name || "loja de estoque";
 
   const warehouseId = await getDefaultWarehouseId(ctx, supabase);
   const stockMap = await getStoreStockMap(
@@ -517,7 +524,7 @@ export async function pushStockForMappings(
       failed > 0 ? (processed > 0 ? "partial" : "error") : "success",
       processed,
       failed,
-      `${processed} SKU(s) atualizados na loja Online → TikTok${failed > 0 ? `, ${failed} falha(s)` : ""}`,
+      `${processed} SKU(s) atualizados (${stockStoreName} → TikTok)${failed > 0 ? `, ${failed} falha(s)` : ""}`,
       errors.length ? { errors: errors.slice(0, 20) } : null,
     );
   }
@@ -525,7 +532,7 @@ export async function pushStockForMappings(
   return { processed, failed, skipped, errors };
 }
 
-/** Deducts or restores stock strictly on the configured stock store (Online). */
+/** Deducts or restores stock strictly on the configured stock store. */
 async function adjustStoreStock(
   supabase: any,
   storeId: string,
@@ -578,8 +585,8 @@ async function getSystemAdminUserId(supabase: any): Promise<string> {
 /**
  * Idempotently imports/updates a TikTok Shop order:
  * - Creates a pos_sales record under config.sales_store_id ('TikTok Shop') when paid/active
- * - Deducts stock from config.stock_store_id ('Online') once
- * - Cancels the pos_sales record and restores stock to Online if TikTok cancels the order
+ * - Deducts stock from config.stock_store_id once
+ * - Cancels the pos_sales record and restores stock to config.stock_store_id if TikTok cancels the order
  * - Never duplicates orders (deduplicated by tiktok_order_id UNIQUE)
  */
 export async function upsertTikTokOrder(supabase: any, config: any, o: any): Promise<"created" | "updated" | "unchanged"> {
@@ -592,7 +599,7 @@ export async function upsertTikTokOrder(supabase: any, config: any, o: any): Pro
   const isCancelled = localStatus === "cancelled";
 
   const salesStoreId = config?.sales_store_id || config?.store_id || DEFAULT_TIKTOK_STORE_ID;
-  const stockStoreId = config?.stock_store_id || DEFAULT_ONLINE_STORE_ID;
+  const stockStoreId = config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
 
   // Group TikTok line_items (TikTok sends 1 line_item per unit) by sku_id / seller_sku
   const groupedMap = new Map<string, any>();
