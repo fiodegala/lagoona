@@ -72,3 +72,81 @@ export function shouldDeductStockForTikTokOrder(
   }
   return { shouldDeduct: true, reason: null };
 }
+
+export type TikTokWebhookClassification =
+  | { kind: "order_status"; eventType: string; orderId: string | null }
+  | {
+      kind: "cancellation_or_refund";
+      eventType: string;
+      orderId: string | null;
+      isCompleted: boolean;
+      statusDetail: string | null;
+    }
+  | { kind: "ignore"; eventType: string; orderId: string | null };
+
+const COMPLETED_REVERSE_STATUSES = new Set([
+  "CANCELLED",
+  "CANCELED",
+  "REFUNDED",
+  "COMPLETE",
+  "COMPLETED",
+  "CANCEL_COMPLETE",
+  "REFUND_COMPLETE",
+  "RETURN_COMPLETE",
+  "CANCELLATION_REQUEST_COMPLETE",
+  "RETURN_OR_REFUND_REQUEST_COMPLETE",
+  "AFTERSALE_REFUND_COMPLETE",
+  "AFTERSALE_BUYER_RETURN_COMPLETE",
+  "BUYER_RETURN_COMPLETE",
+  "100",
+]);
+
+/**
+ * Classifies incoming TikTok Shop webhook payloads so:
+ * - Order status events (type 1 / ORDER_STATUS_CHANGE) sync the order
+ * - Cancellation / reverse / return / refund events (types 2, 11, 12) sync the order and restore stock when completed
+ * - All other topics (address, package, product, auth, etc.) are ignored cleanly with HTTP 200
+ */
+export function classifyTikTokWebhookEvent(event: any): TikTokWebhookClassification {
+  const rawEventType = String(event?.event_type || event?.type || "unknown").trim() || "unknown";
+  const upperType = rawEventType.toUpperCase();
+  const numericType =
+    event?.type !== undefined && event?.type !== null && /^\d+$/.test(String(event.type).trim())
+      ? Number(String(event.type).trim())
+      : NaN;
+  const orderId = event?.data?.order_id ? String(event.data.order_id).trim() || null : null;
+
+  if (numericType === 1 || upperType === "ORDER_STATUS_CHANGE") {
+    return { kind: "order_status", eventType: rawEventType, orderId };
+  }
+
+  const isReverseTopic =
+    numericType === 2 ||
+    numericType === 11 ||
+    numericType === 12 ||
+    upperType.includes("REVERSE") ||
+    upperType.includes("CANCEL") ||
+    upperType.includes("RETURN") ||
+    upperType.includes("REFUND");
+
+  if (isReverseTopic) {
+    const rawStatus =
+      event?.data?.cancel_status ??
+      event?.data?.return_status ??
+      event?.data?.reverse_status_value ??
+      event?.data?.reverse_status ??
+      event?.data?.order_status ??
+      "";
+    const statusDetail = String(rawStatus).trim() || null;
+    const normalizedStatus = statusDetail ? statusDetail.toUpperCase() : "";
+    return {
+      kind: "cancellation_or_refund",
+      eventType: rawEventType,
+      orderId,
+      isCompleted: COMPLETED_REVERSE_STATUSES.has(normalizedStatus),
+      statusDetail,
+    };
+  }
+
+  return { kind: "ignore", eventType: rawEventType, orderId };
+}

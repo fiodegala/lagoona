@@ -680,13 +680,20 @@ export interface UpsertTikTokOrderResult {
  * - Persists sync errors in tiktok_order_mappings so failures are visible in the Pedidos tab
  * - Never duplicates orders (deduplicated by tiktok_order_id UNIQUE)
  */
-export async function upsertTikTokOrder(supabase: any, config: any, o: any): Promise<UpsertTikTokOrderResult> {
+export async function upsertTikTokOrder(
+  supabase: any,
+  config: any,
+  o: any,
+  opts?: { forceCancelReason?: string | null },
+): Promise<UpsertTikTokOrderResult> {
   const tiktokOrderId = String(o?.id || "").trim();
   if (!tiktokOrderId) throw new Error("Pedido TikTok sem ID.");
 
   const tiktokStatus = String(o?.status || "UNPAID").toUpperCase();
-  const localStatus = STATUS_MAP[tiktokStatus] || "pending";
-  const isPaidActive = ["confirmed", "shipped", "delivered"].includes(localStatus);
+  const baseLocalStatus = STATUS_MAP[tiktokStatus] || "pending";
+  const isForcedCancel = Boolean(opts?.forceCancelReason);
+  const localStatus = isForcedCancel ? "cancelled" : baseLocalStatus;
+  const isPaidActive = !isForcedCancel && ["confirmed", "shipped", "delivered"].includes(localStatus);
   const isCancelled = localStatus === "cancelled";
 
   const salesStoreId = config?.sales_store_id || config?.store_id || DEFAULT_TIKTOK_STORE_ID;
@@ -900,7 +907,7 @@ export async function upsertTikTokOrder(supabase: any, config: any, o: any): Pro
             .update({
               status: "cancelled",
               cancelled_at: new Date().toISOString(),
-              cancel_reason: `Cancelado no TikTok Shop (${o?.cancel_reason || tiktokStatus})`,
+              cancel_reason: opts?.forceCancelReason || `Cancelado no TikTok Shop (${o?.cancel_reason || tiktokStatus})`,
             })
             .eq("id", posSaleId)
             .neq("status", "cancelled");

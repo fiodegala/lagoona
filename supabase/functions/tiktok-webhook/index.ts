@@ -9,6 +9,7 @@ import {
   upsertTikTokOrder,
   logSync,
 } from "../_shared/tiktokClient.ts";
+import { classifyTikTokWebhookEvent } from "../_shared/tiktokOrderRules.ts";
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -43,8 +44,14 @@ serve(async (req) => {
 
   try {
     const ctx = await loadTikTokContext(supabase);
-    const eventType = String(event.event_type || event.type || "unknown");
-    const orderId = event.data?.order_id ? String(event.data.order_id) : null;
+    const classified = classifyTikTokWebhookEvent(event);
+    const { eventType, orderId } = classified;
+
+    // Non-order topics (address update, package update, product status, auth, etc.)
+    // Always acknowledge cleanly with HTTP 200 and no error or unnecessary API call.
+    if (classified.kind === "ignore") {
+      return jsonResponse({ received: true, ignored: true, event_type: eventType });
+    }
 
     // If integration or order import is disabled, acknowledge cleanly without creating sales
     if (!ctx.config?.is_active || !ctx.config?.auto_import_orders) {
@@ -60,13 +67,7 @@ serve(async (req) => {
       return jsonResponse({ received: true, skipped: true });
     }
 
-    const isOrderEvent =
-      eventType === "ORDER_STATUS_CHANGE" ||
-      eventType === "1" ||
-      Number(event.type) === 1 ||
-      Boolean(orderId);
-
-    if (isOrderEvent && orderId) {
+    if (orderId) {
       const detail = await tiktokRequest(ctx, "GET", "/order/202309/orders", {
         query: { ids: orderId },
         supabase,
@@ -77,11 +78,24 @@ serve(async (req) => {
         return jsonResponse({ received: true, order_id: orderId, found: false });
       }
 
-      const res = await upsertTikTokOrder(supabase, ctx.config, order);
+      const forceCancelReason =
+        classified.kind === "cancellation_or_refund" && classified.isCompleted
+          ? `Cancelamento/reembolso concluído no TikTok Shop (${classified.statusDetail || eventType})`
+          : null;
+
+      const res = await upsertTikTokOrder(supabase, ctx.config, order, { forceCancelReason });
       await supabase
         .from("tiktok_integration")
         .update({ last_order_sync_at: new Date().toISOString() })
         .eq("id", ctx.config.id);
+
+      const stockNote = res.stock_restored
+        ? " · estoque devolvido"
+        : res.stock_deducted
+          ? " · estoque baixado"
+          : res.stock_deduction_skipped_reason
+            ? ` · sem baixa (${res.stock_deduction_skipped_reason})`
+            : "";
 
       await logSync(
         supabase,
@@ -90,23 +104,28 @@ serve(async (req) => {
         "success",
         1,
         0,
-        `Webhook pedido #${orderId} (${order.status}): ${res.outcome}${res.stock_deducted ? " · estoque baixado" : res.stock_deduction_skipped_reason ? ` · sem baixa (${res.stock_deduction_skipped_reason})` : ""}`,
-        { order_id: orderId, status: order.status, outcome: res.outcome, stock_deducted: res.stock_deducted },
+        `Webhook ${eventType} pedido #${orderId} (${order.status}): ${res.outcome}${stockNote}`,
+        {
+          event_type: eventType,
+          kind: classified.kind,
+          order_id: orderId,
+          status: order.status,
+          local_status: res.local_status,
+          outcome: res.outcome,
+          stock_deducted: res.stock_deducted,
+          stock_restored: res.stock_restored,
+        },
       );
-      return jsonResponse({ received: true, order_id: orderId, outcome: res.outcome, stock_deducted: res.stock_deducted });
+      return jsonResponse({
+        received: true,
+        order_id: orderId,
+        outcome: res.outcome,
+        stock_deducted: res.stock_deducted,
+        stock_restored: res.stock_restored,
+      });
     }
 
-    await logSync(
-      supabase,
-      "webhook",
-      "inbound",
-      "success",
-      0,
-      0,
-      `Evento TikTok recebido (${eventType})`,
-      { type: event.type, event_type: event.event_type },
-    );
-    return jsonResponse({ received: true, event_type: eventType });
+    return jsonResponse({ received: true, ignored: true, reason: "missing_order_id", event_type: eventType });
   } catch (err) {
     const msg = String((err as Error)?.message || err);
     console.error("tiktok-webhook error:", err);
