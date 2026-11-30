@@ -194,9 +194,20 @@ export function buildProductShortCode(productName: string): string {
   const words = stripAccentsUpper(productName)
     .replace(/[^A-Z0-9 ]/g, ' ')
     .split(' ')
-    .filter((w) => w && !['KIT', 'COMBO', 'DE', 'DA', 'DO', 'DAS', 'DOS', 'COM', 'FDG'].includes(w));
-  const primary = words[0] || 'PRD';
-  return primary.slice(0, 3).toUpperCase();
+    .filter(Boolean);
+  return words.map((word) => word[0]).join('') || 'PRD';
+}
+
+export function reserveUniqueComboSku(baseSku: string, usedSkus: Set<string>): string {
+  const base = baseSku.toUpperCase().slice(0, 50);
+  let candidate = base;
+  let suffix = 2;
+  while (usedSkus.has(candidate)) {
+    const tag = `-${suffix++}`;
+    candidate = `${base.slice(0, 50 - tag.length)}${tag}`;
+  }
+  usedSkus.add(candidate);
+  return candidate;
 }
 
 export function isFeminineProductName(productName: string): boolean {
@@ -439,14 +450,7 @@ export function generateComboOptions(params: {
       const colorCodeToken = parts
         .map((p) => `${p.count}${colorCodeMap.get(p.cKey) || 'COR'}`)
         .join('');
-      let baseSku = `KIT${qty}-${productCode}-${cleanSizeCode}-${colorCodeToken}`.slice(0, 50);
-      let sellerSku = baseSku;
-      let suffix = 2;
-      while (usedSkus.has(sellerSku.toUpperCase())) {
-        const tag = `-${suffix++}`;
-        sellerSku = `${baseSku.slice(0, 50 - tag.length)}${tag}`;
-      }
-      usedSkus.add(sellerSku.toUpperCase());
+      const sellerSku = reserveUniqueComboSku(`KIT${qty}-${productCode}-${cleanSizeCode}-${colorCodeToken}`, usedSkus);
 
       const roundedWholesale = Number(wholesaleSum.toFixed(2));
       const suggestedPrice = calculateComboSuggestedPrice(roundedWholesale);

@@ -1,5 +1,7 @@
 # Roadmap — Integração TikTok Shop
 
+- [x] Corrigir iniciais e colisões dos códigos de novos combos, preservando combos existentes e exibindo falhas em português.
+
 - [x] Passo 1: Limpar linhas duplicadas de `tiktok_integration`, aplicar migração (seletores de loja, dimensões padrão, constraint única de mapeamento, `pos_sale_id`/estorno em pedidos, fila + trigger de estoque) e corrigir `pull-products` paginado em lotes com `shop_cipher`, histórico e toast garantidos.
 - [x] Item 1: Publicação de produtos selecionados do sistema para o TikTok (`publish-products`) com upload de imagens, categoria recomendada, variações Cor/Tamanho, `seller_sku`, preço de varejo, peso/dimensões configuráveis + vínculo automático por SKU e vínculo manual na UI.
 - [x] Item 2: Sincronização de estoque exclusiva da loja Online (tempo real via fila/trigger + garantia no cron de 5 min), sem alterar nem zerar SKUs não vinculados.

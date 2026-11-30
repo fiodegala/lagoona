@@ -65,7 +65,7 @@ describe('Combos do TikTok Shop geram combinações de cores por tamanho com rec
 
     const twoBlackOneWhite = options.find((o) => o.colors_label === '2 Pretas + 1 Branca');
     expect(twoBlackOneWhite).toBeDefined();
-    expect(twoBlackOneWhite!.seller_sku).toBe('KIT3-CUE-M-2PRE1BRA');
+    expect(twoBlackOneWhite?.seller_sku).toBe('KIT3-CF-M-2PRE1BRA');
     expect(twoBlackOneWhite!.wholesale_sum).toBe(74.9);
     expect(twoBlackOneWhite!.suggested_price).toBe(112.9);
     // floor(5/2) = 2, floor(3/1) = 3 => min = 2
@@ -115,11 +115,11 @@ describe('Combos do TikTok Shop geram combinações de cores por tamanho com rec
       '4 Off',
     ]);
     expect(options.map((o) => o.seller_sku)).toEqual([
-      'KIT4-CUE-P-4PRE',
-      'KIT4-CUE-P-3PRE1OFF',
-      'KIT4-CUE-P-2PRE2OFF',
-      'KIT4-CUE-P-1PRE3OFF',
-      'KIT4-CUE-P-4OFF',
+      'KIT4-CF-P-4PRE',
+      'KIT4-CF-P-3PRE1OFF',
+      'KIT4-CF-P-2PRE2OFF',
+      'KIT4-CF-P-1PRE3OFF',
+      'KIT4-CF-P-4OFF',
     ]);
     expect(options.map((o) => o.calculated_stock)).toEqual([20, 2, 1, 0, 0]);
     expect(options.every((o) => o.price === 79.9)).toBe(true);

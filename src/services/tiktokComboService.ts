@@ -2,6 +2,7 @@ import { supabase } from '@/integrations/supabase/client';
 import {
   calculateComboStock,
   generateComboOptions,
+  reserveUniqueComboSku,
   sortSizes,
   type ComboVariationInput,
   type GeneratedComboOption,
@@ -269,9 +270,9 @@ export async function createComboWithOptions(params: {
   const existingSkusRows = await fetchAll<{ seller_sku: string }>((from, to) =>
     supabase.from('combo_skus').select('seller_sku').range(from, to),
   );
-  const existingSet = new Set(existingSkusRows.map((r) => r.seller_sku.toUpperCase()));
+  let existingSet = new Set(existingSkusRows.map((r) => r.seller_sku.toUpperCase()));
 
-  const options =
+  const sourceOptions =
     params.customOptions ||
     generateComboOptions({
       productName: params.baseProduct.name,
@@ -282,8 +283,10 @@ export async function createComboWithOptions(params: {
       variations: params.baseProduct.variations,
       allowedSizes: params.allowedSizes,
       allowedColors: params.allowedColors,
-      existingSellerSkus: existingSet,
     });
+  // The dialog supplies custom preview options, so always reserve their codes too.
+  // Clone them: never mutate preview data or any existing/published SKU.
+  const options = sourceOptions.map((option) => ({ ...option }));
 
   if (options.length === 0) {
     throw new Error('Nenhuma combinação gerada com os tamanhos e cores selecionados.');
@@ -308,25 +311,44 @@ export async function createComboWithOptions(params: {
   try {
     for (let i = 0; i < options.length; i += 250) {
       const slice = options.slice(i, i + 250);
-      const payload = slice.map((o) => ({
-        combo_id: combo.id,
-        seller_sku: o.seller_sku,
-        size_name: o.size_name,
-        colors_label: o.colors_label,
-        suggested_price: o.suggested_price,
-        price: o.price,
-        wholesale_sum: o.wholesale_sum,
-        image_url: o.image_url,
-        is_active: true,
-        sync_status: 'draft',
-      }));
-      const { data: inserted, error: sErr } = await supabase
-        .from('combo_skus')
-        .insert(payload)
-        .select('id, seller_sku');
-      if (sErr) throw sErr;
-      for (const row of inserted || []) {
-        skuIdBySellerSku.set(row.seller_sku, row.id);
+      const baseSkus = slice.map((o) => o.seller_sku);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (attempt > 0) {
+          const currentRows = await fetchAll<{ seller_sku: string }>((from, to) =>
+            supabase.from('combo_skus').select('seller_sku').range(from, to),
+          );
+          existingSet = new Set(currentRows.map((row) => row.seller_sku.toUpperCase()));
+        }
+        for (let index = 0; index < slice.length; index++) {
+          slice[index].seller_sku = reserveUniqueComboSku(baseSkus[index], existingSet);
+        }
+        const payload = slice.map((o) => ({
+          combo_id: combo.id,
+          seller_sku: o.seller_sku,
+          size_name: o.size_name,
+          colors_label: o.colors_label,
+          suggested_price: o.suggested_price,
+          price: o.price,
+          wholesale_sum: o.wholesale_sum,
+          image_url: o.image_url,
+          is_active: true,
+          sync_status: 'draft',
+        }));
+        const { data: inserted, error: sErr } = await supabase
+          .from('combo_skus')
+          .insert(payload)
+          .select('id, seller_sku');
+        if (sErr) {
+          if (sErr.code === '23505' && sErr.message.includes('combo_skus_seller_sku_key')) {
+            if (attempt < 4) continue;
+            throw new Error('Não foi possível reservar códigos únicos para este combo. Tente criar novamente; os combos existentes não foram alterados.');
+          }
+          throw new Error('Não foi possível salvar as opções do combo. Tente novamente; os combos existentes não foram alterados.');
+        }
+        for (const row of inserted || []) {
+          skuIdBySellerSku.set(row.seller_sku, row.id);
+        }
+        break;
       }
     }
 

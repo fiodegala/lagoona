@@ -162,7 +162,10 @@ export default function TikTokComboCreateDialog({ open, onOpenChange, stockStore
       onOpenChange(false);
       await onCreated();
     } catch (err) {
-      toast({ title: 'Erro ao criar combo', description: String((err as Error).message), variant: 'destructive' });
+      const message = err instanceof Error && err.message.startsWith('Não foi possível')
+        ? err.message
+        : 'Não foi possível criar o combo. Tente novamente; se o problema continuar, avise o administrador.';
+      toast({ title: 'Erro ao criar combo', description: message, variant: 'destructive' });
     } finally {
       setSaving(false);
     }
