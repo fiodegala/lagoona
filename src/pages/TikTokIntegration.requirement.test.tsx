@@ -74,6 +74,8 @@ vi.mock('@/services/tiktokService', () => ({
     testConnection: vi.fn(),
     linkMapping: vi.fn(),
     unlinkMapping: vi.fn(),
+    dismissSuggestion: vi.fn(),
+    smartMatch: vi.fn(),
     authUrl: vi.fn(),
     authorize: vi.fn(),
     refreshToken: vi.fn(),
@@ -123,6 +125,8 @@ beforeEach(() => {
     total_skus: 571,
     matched_skus: 209,
     unmatched_skus: 362,
+    suggested_skus: 0,
+    error_skus: 0,
     pending_queue_count: 0,
   });
 });
@@ -227,5 +231,107 @@ describe('A importação de produtos do TikTok Shop exibe o resultado em toast e
       ),
     );
     expect(tiktokService.getLogs).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('A aba Vínculos exibe o erro exato de cada SKU com falha e permite aprovar sugestões ambíguas sem enviar estoque antes', () => {
+  it('Quando um SKU falha no envio de estoque, a mensagem de erro devolvida pelo TikTok aparece na linha do SKU na aba Vínculos', async () => {
+    vi.mocked(tiktokService.getProductMappings).mockResolvedValue([
+      {
+        id: 'map-err-1',
+        tiktok_product_id: '1735168473824003794',
+        tiktok_sku_id: '1735168616590575314',
+        seller_sku: 'GOLFIOGOLGBG',
+        tiktok_title: 'GOLA MÉDIA TEXTURIZADA',
+        tiktok_status: 'DELETED',
+        tiktok_price: 99.9,
+        tiktok_stock: 11,
+        last_pushed_stock: null,
+        product_id: 'p-1',
+        variation_id: 'v-1',
+        sync_status: 'error',
+        sync_error: 'Operation Not Allowed. Cannot perform this operation on this product',
+        last_synced_at: null,
+        products: { name: 'GOLA MÉDIA TEXTURIZADA' },
+        product_variations: { sku: 'GOLFIOGOLGBG' },
+      },
+    ]);
+    vi.mocked(tiktokService.getMappingSummary).mockResolvedValue({
+      total_listings: 16,
+      total_skus: 571,
+      matched_skus: 209,
+      unmatched_skus: 362,
+      suggested_skus: 0,
+      error_skus: 1,
+      pending_queue_count: 0,
+    });
+
+    render(
+      <MemoryRouter>
+        <TikTokIntegration />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Operation Not Allowed\. Cannot perform this operation on this product/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Com erro \(1\)$/i })).toBeInTheDocument();
+  });
+
+  it('Quando um SKU fica como sugestão ambígua, aparece para aprovação na aba Vínculos sem estar vinculado nem enviar estoque', async () => {
+    vi.mocked(tiktokService.linkMapping).mockResolvedValue({} as any);
+    vi.mocked(tiktokService.getProductMappings).mockResolvedValue([
+      {
+        id: 'map-sug-1',
+        tiktok_product_id: '1734862088204158674',
+        tiktok_sku_id: '1734862088204999999',
+        seller_sku: 'CALC-ALFA-PRETA-44',
+        tiktok_title: 'CALÇA ALFAIATARIA',
+        tiktok_status: 'ACTIVATE',
+        tiktok_price: 189.9,
+        tiktok_stock: 5,
+        last_pushed_stock: null,
+        product_id: null,
+        variation_id: null,
+        sync_status: 'suggested',
+        sync_error: null,
+        suggested_matches: [
+          {
+            product_id: 'p-slim',
+            product_name: 'CALÇA ALFAIATARIA SLIM',
+            variation_id: 'v-slim-44',
+            sku: 'CAPR44',
+            barcode: 'CAPR44',
+            color: 'PRETA',
+            size: '44',
+            reason: 'Correspondência parcial de título (múltiplos produtos possíveis)',
+          },
+        ],
+        match_reason: 'Múltiplos produtos candidatos para CALÇA ALFAIATARIA',
+        last_synced_at: null,
+      },
+    ]);
+    vi.mocked(tiktokService.getMappingSummary).mockResolvedValue({
+      total_listings: 16,
+      total_skus: 571,
+      matched_skus: 209,
+      unmatched_skus: 361,
+      suggested_skus: 1,
+      error_skus: 0,
+      pending_queue_count: 0,
+    });
+
+    render(
+      <MemoryRouter>
+        <TikTokIntegration />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('button', { name: /Sugestões \(1\)/i })).toBeInTheDocument();
+    expect(screen.getByText(/CALÇA ALFAIATARIA SLIM/i)).toBeInTheDocument();
+    expect(tiktokService.pushStock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Aprovar/i }));
+    await waitFor(() =>
+      expect(tiktokService.linkMapping).toHaveBeenCalledWith('map-sug-1', 'p-slim', 'v-slim-44', true),
+    );
   });
 });

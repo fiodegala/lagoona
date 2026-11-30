@@ -1,5 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 
+import type { SuggestedMatch } from '@/lib/tiktokSmartMatch';
+
 export interface TikTokConfig {
   id: string;
   shop_id: string | null;
@@ -38,6 +40,7 @@ export interface TikTokProductMapping {
   seller_sku: string | null;
   tiktok_title: string | null;
   tiktok_status: string | null;
+  tiktok_variant_name?: string | null;
   tiktok_price: number | null;
   tiktok_stock: number | null;
   last_pushed_stock: number | null;
@@ -45,6 +48,8 @@ export interface TikTokProductMapping {
   variation_id: string | null;
   sync_status: string;
   sync_error: string | null;
+  suggested_matches?: SuggestedMatch[] | null;
+  match_reason?: string | null;
   last_synced_at: string | null;
   products?: { name: string; price?: number } | null;
   product_variations?: { sku: string | null; price?: number | null } | null;
@@ -70,7 +75,28 @@ export interface TikTokMappingSummary {
   total_skus: number;
   matched_skus: number;
   unmatched_skus: number;
+  suggested_skus?: number;
+  error_skus?: number;
   pending_queue_count: number;
+}
+
+export interface TikTokSmartMatchResult {
+  auto_linked: number;
+  suggested: number;
+  unmatched: number;
+  newly_linked_ids: string[];
+  unmatched_reasons: Record<string, number>;
+  summary: TikTokMappingSummary;
+}
+
+export interface TikTokPushStockResult {
+  processed: number;
+  failed: number;
+  skipped?: number;
+  skipped_non_updatable?: number;
+  errors?: string[];
+  diff?: { up: number; down: number; zeroed: number; unchanged: number };
+  message?: string;
 }
 
 export interface TikTokPullBatchResult {
@@ -183,15 +209,20 @@ export const tiktokService = {
     productIds: string[],
     overrides?: { save_mode?: 'LISTING' | 'DRAFT'; weight_kg?: number; length_cm?: number; width_cm?: number; height_cm?: number },
   ) => callTikTok<TikTokPublishResult>('publish-products', { product_ids: productIds, ...overrides }),
-  linkMapping: (mappingId: string, productId: string, variationId: string | null) =>
+  linkMapping: (mappingId: string, productId: string, variationId: string | null, fromSuggestion?: boolean) =>
     callTikTok<TikTokProductMapping>('link-mapping', {
       mapping_id: mappingId,
       product_id: productId,
       variation_id: variationId,
+      ...(fromSuggestion ? { from_suggestion: true } : {}),
     }),
+  dismissSuggestion: (mappingId: string) =>
+    callTikTok<TikTokProductMapping>('dismiss-suggestion', { mapping_id: mappingId }),
+  smartMatch: () => callTikTok<TikTokSmartMatchResult>('smart-match'),
   unlinkMapping: (mappingId: string) => callTikTok<TikTokProductMapping>('unlink-mapping', { mapping_id: mappingId }),
   getMappingSummary: () => callTikTok<TikTokMappingSummary>('get-mapping-summary'),
-  pushStock: () => callTikTok<{ processed: number; failed: number; message?: string }>('push-stock'),
+  pushStock: (opts?: { only_changed?: boolean; only_errors?: boolean; mapping_ids?: string[] }) =>
+    callTikTok<TikTokPushStockResult>('push-stock', opts || {}),
   pullOrders: (sinceHours = 72) =>
     callTikTok<{ processed: number; created: number; updated: number; failed: number }>('pull-orders', { sinceHours }),
   getLogs: () => callTikTok<TikTokSyncLog[]>('get-logs'),

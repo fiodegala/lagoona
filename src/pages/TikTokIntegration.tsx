@@ -464,6 +464,16 @@ export default function TikTokIntegration() {
                 <span>
                   Resumo dos vínculos: <strong>{summary.total_listings}</strong> anúncios ·{' '}
                   <strong className="text-emerald-600">{summary.matched_skus} SKUs batem</strong> ·{' '}
+                  {(summary.suggested_skus || 0) > 0 && (
+                    <>
+                      <strong className="text-blue-600">{summary.suggested_skus} sugestões</strong> ·{' '}
+                    </>
+                  )}
+                  {(summary.error_skus || 0) > 0 && (
+                    <>
+                      <strong className="text-destructive">{summary.error_skus} com erro</strong> ·{' '}
+                    </>
+                  )}
                   <strong className="text-amber-600">{summary.unmatched_skus} sem correspondência</strong> (nunca serão alterados nem zerados).
                 </span>
               </div>

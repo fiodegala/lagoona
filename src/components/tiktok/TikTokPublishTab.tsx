@@ -36,7 +36,12 @@ export default function TikTokPublishTab({ config, stockStoreName = 'Bernardo Sa
   const [progress, setProgress] = useState<string | null>(null);
 
   const linkedProductIds = useMemo(
-    () => new Set(mappings.map((m) => m.product_id).filter(Boolean) as string[]),
+    () =>
+      new Set(
+        mappings
+          .filter((m) => m.product_id && m.tiktok_status !== 'DELETED')
+          .map((m) => m.product_id) as string[],
+      ),
     [mappings],
   );
 

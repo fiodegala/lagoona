@@ -3613,8 +3613,10 @@ export type Database = {
           id: string
           last_pushed_stock: number | null
           last_synced_at: string | null
+          match_reason: string | null
           product_id: string | null
           seller_sku: string | null
+          suggested_matches: Json | null
           sync_error: string | null
           sync_status: string
           tiktok_price: number | null
@@ -3623,6 +3625,7 @@ export type Database = {
           tiktok_status: string | null
           tiktok_stock: number | null
           tiktok_title: string | null
+          tiktok_variant_name: string | null
           updated_at: string
           variation_id: string | null
         }
@@ -3631,8 +3634,10 @@ export type Database = {
           id?: string
           last_pushed_stock?: number | null
           last_synced_at?: string | null
+          match_reason?: string | null
           product_id?: string | null
           seller_sku?: string | null
+          suggested_matches?: Json | null
           sync_error?: string | null
           sync_status?: string
           tiktok_price?: number | null
@@ -3641,6 +3646,7 @@ export type Database = {
           tiktok_status?: string | null
           tiktok_stock?: number | null
           tiktok_title?: string | null
+          tiktok_variant_name?: string | null
           updated_at?: string
           variation_id?: string | null
         }
@@ -3649,8 +3655,10 @@ export type Database = {
           id?: string
           last_pushed_stock?: number | null
           last_synced_at?: string | null
+          match_reason?: string | null
           product_id?: string | null
           seller_sku?: string | null
+          suggested_matches?: Json | null
           sync_error?: string | null
           sync_status?: string
           tiktok_price?: number | null
@@ -3659,6 +3667,7 @@ export type Database = {
           tiktok_status?: string | null
           tiktok_stock?: number | null
           tiktok_title?: string | null
+          tiktok_variant_name?: string | null
           updated_at?: string
           variation_id?: string | null
         }

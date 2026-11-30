@@ -7,8 +7,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { supabase } from '@/integrations/supabase/client';
 import { tiktokService, type TikTokMappingSummary, type TikTokProductMapping } from '@/services/tiktokService';
+import type { SuggestedMatch } from '@/lib/tiktokSmartMatch';
 import { useToast } from '@/hooks/use-toast';
-import { Link2, Unlink, Search, Loader2 } from 'lucide-react';
+import { Link2, Unlink, Search, Loader2, Sparkles, RotateCcw, Check, X } from 'lucide-react';
 
 interface Props {
   mappings: TikTokProductMapping[];
@@ -27,30 +28,56 @@ interface SearchVariation {
 
 const statusBadge = (status: string) => {
   if (status === 'linked' || status === 'synced') return { label: status === 'synced' ? 'Sincronizado' : 'Vinculado', variant: 'default' as const };
+  if (status === 'suggested') return { label: 'Sugestão', variant: 'outline' as const };
   if (status === 'unmatched') return { label: 'Sem vínculo', variant: 'secondary' as const };
   return { label: 'Erro', variant: 'destructive' as const };
 };
 
 export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Props) {
   const { toast } = useToast();
-  const [filter, setFilter] = useState<'all' | 'linked' | 'unmatched'>('all');
+  const [filter, setFilter] = useState<'all' | 'linked' | 'suggested' | 'error' | 'unmatched'>('all');
   const [search, setSearch] = useState('');
+  const [showAllRows, setShowAllRows] = useState(false);
   const [linkingRow, setLinkingRow] = useState<TikTokProductMapping | null>(null);
   const [varQuery, setVarQuery] = useState('');
   const [varResults, setVarResults] = useState<SearchVariation[]>([]);
   const [searchingVars, setSearchingVars] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [runningSmartMatch, setRunningSmartMatch] = useState(false);
+  const [retryingErrors, setRetryingErrors] = useState(false);
+
+  const counts = useMemo(() => {
+    let linked = 0;
+    let suggested = 0;
+    let error = 0;
+    let unmatched = 0;
+    for (const m of mappings) {
+      if (m.product_id) {
+        linked++;
+        if (m.sync_status === 'error' || m.sync_error) error++;
+      } else if (m.sync_status === 'suggested') {
+        suggested++;
+      } else {
+        unmatched++;
+      }
+    }
+    return { linked, suggested, error, unmatched };
+  }, [mappings]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return mappings.filter((m) => {
       if (filter === 'linked' && !m.product_id) return false;
-      if (filter === 'unmatched' && m.product_id) return false;
+      if (filter === 'suggested' && m.sync_status !== 'suggested') return false;
+      if (filter === 'error' && m.sync_status !== 'error' && !m.sync_error) return false;
+      if (filter === 'unmatched' && (m.product_id || m.sync_status === 'suggested')) return false;
       if (!q) return true;
       return (
         (m.seller_sku || '').toLowerCase().includes(q) ||
         (m.tiktok_title || '').toLowerCase().includes(q) ||
         (m.tiktok_product_id || '').toLowerCase().includes(q) ||
+        (m.tiktok_variant_name || '').toLowerCase().includes(q) ||
+        (m.sync_error || '').toLowerCase().includes(q) ||
         (m.products?.name || '').toLowerCase().includes(q)
       );
     });
@@ -140,10 +167,74 @@ export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Prop
     }
   };
 
+  const handleApproveSuggestion = async (m: TikTokProductMapping, s: SuggestedMatch) => {
+    setSavingId(`${m.id}:${s.variation_id || s.product_id}`);
+    try {
+      await tiktokService.linkMapping(m.id, s.product_id, s.variation_id, true);
+      toast({
+        title: 'Sugestão aprovada',
+        description: `${m.seller_sku || m.tiktok_sku_id} → ${s.product_name} (${s.color}/${s.size})`,
+      });
+      await onRefresh();
+    } catch (err) {
+      toast({ title: 'Erro ao aprovar sugestão', description: String((err as Error).message), variant: 'destructive' });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleDismissSuggestion = async (m: TikTokProductMapping) => {
+    setSavingId(m.id);
+    try {
+      await tiktokService.dismissSuggestion(m.id);
+      toast({ title: 'Sugestão ignorada' });
+      await onRefresh();
+    } catch (err) {
+      toast({ title: 'Erro ao ignorar sugestão', description: String((err as Error).message), variant: 'destructive' });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleSmartMatch = async () => {
+    setRunningSmartMatch(true);
+    try {
+      const res = await tiktokService.smartMatch();
+      toast({
+        title: 'Vínculo inteligente concluído',
+        description: `${res.auto_linked} vinculados · ${res.suggested} sugestões · ${res.unmatched} sem correspondência`,
+      });
+      await onRefresh();
+    } catch (err) {
+      toast({ title: 'Erro no vínculo inteligente', description: String((err as Error).message), variant: 'destructive' });
+    } finally {
+      setRunningSmartMatch(false);
+    }
+  };
+
+  const handleRetryErrors = async () => {
+    setRetryingErrors(true);
+    try {
+      const res = await tiktokService.pushStock({ only_errors: true });
+      toast({
+        title: res.failed > 0 ? 'Reenvio concluído com falhas' : 'Reenvio concluído',
+        description: `${res.processed} atualizados · ${res.failed} falha(s)`,
+        variant: res.failed > 0 ? 'destructive' : 'default',
+      });
+      await onRefresh();
+    } catch (err) {
+      toast({ title: 'Erro ao reenviar', description: String((err as Error).message), variant: 'destructive' });
+    } finally {
+      setRetryingErrors(false);
+    }
+  };
+
+  const visibleRows = showAllRows ? filtered : filtered.slice(0, 200);
+
   return (
     <div className="space-y-4">
       {summary && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="rounded-lg border bg-card p-3">
             <div className="text-xs text-muted-foreground">Anúncios no TikTok</div>
             <div className="text-xl font-bold">{summary.total_listings}</div>
@@ -155,6 +246,10 @@ export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Prop
           <div className="rounded-lg border bg-card p-3">
             <div className="text-xs text-muted-foreground">SKUs vinculados</div>
             <div className="text-xl font-bold text-emerald-600">{summary.matched_skus}</div>
+          </div>
+          <div className="rounded-lg border bg-card p-3">
+            <div className="text-xs text-muted-foreground">Sugestões pendentes</div>
+            <div className="text-xl font-bold text-blue-600">{summary.suggested_skus ?? counts.suggested}</div>
           </div>
           <div className="rounded-lg border bg-card p-3">
             <div className="text-xs text-muted-foreground">Sem correspondência</div>
@@ -177,11 +272,27 @@ export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Prop
           Todos ({mappings.length})
         </Button>
         <Button size="sm" variant={filter === 'linked' ? 'default' : 'outline'} onClick={() => setFilter('linked')}>
-          Vinculados ({mappings.filter((m) => m.product_id).length})
+          Vinculados ({counts.linked})
+        </Button>
+        <Button size="sm" variant={filter === 'suggested' ? 'default' : 'outline'} onClick={() => setFilter('suggested')}>
+          Sugestões ({counts.suggested})
+        </Button>
+        <Button size="sm" variant={filter === 'error' ? 'destructive' : 'outline'} onClick={() => setFilter('error')}>
+          Com erro ({counts.error})
         </Button>
         <Button size="sm" variant={filter === 'unmatched' ? 'default' : 'outline'} onClick={() => setFilter('unmatched')}>
-          Sem vínculo ({mappings.filter((m) => !m.product_id).length})
+          Sem vínculo ({counts.unmatched})
         </Button>
+        <Button size="sm" variant="secondary" disabled={runningSmartMatch} onClick={handleSmartMatch}>
+          {runningSmartMatch ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />}
+          Vincular automaticamente
+        </Button>
+        {counts.error > 0 && (
+          <Button size="sm" variant="outline" disabled={retryingErrors} onClick={handleRetryErrors}>
+            {retryingErrors ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <RotateCcw className="h-3.5 w-3.5 mr-1" />}
+            Reenviar com erro ({counts.error})
+          </Button>
+        )}
       </div>
 
       <Card>
@@ -204,15 +315,26 @@ export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Prop
                   </TableCell>
                 </TableRow>
               )}
-              {filtered.slice(0, 200).map((m) => {
+              {visibleRows.map((m) => {
                 const badge = statusBadge(m.sync_status);
+                const suggestions = Array.isArray(m.suggested_matches) ? m.suggested_matches : [];
                 return (
                   <TableRow key={m.id}>
                     <TableCell>
-                      <div className="font-medium text-sm line-clamp-1">{m.tiktok_title || m.tiktok_product_id}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-sm line-clamp-1">{m.tiktok_title || m.tiktok_product_id}</span>
+                        {m.tiktok_status && m.tiktok_status !== 'ACTIVATE' && (
+                          <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                            {m.tiktok_status === 'DELETED' ? 'Excluído no TikTok' : m.tiktok_status}
+                          </Badge>
+                        )}
+                      </div>
                       <div className="font-mono text-xs text-muted-foreground">
                         SKU: {m.seller_sku || '—'} · ID: {m.tiktok_sku_id || m.tiktok_product_id}
                       </div>
+                      {m.tiktok_variant_name && (
+                        <div className="text-xs text-muted-foreground">Variação TikTok: {m.tiktok_variant_name}</div>
+                      )}
                     </TableCell>
                     <TableCell>
                       {m.products?.name ? (
@@ -221,14 +343,49 @@ export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Prop
                           {m.product_variations?.sku && (
                             <div className="font-mono text-xs text-muted-foreground">{m.product_variations.sku}</div>
                           )}
+                          {m.match_reason && (
+                            <div className="text-xs text-muted-foreground">{m.match_reason}</div>
+                          )}
+                        </div>
+                      ) : suggestions.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {suggestions.map((s) => {
+                            const btnKey = `${m.id}:${s.variation_id || s.product_id}`;
+                            return (
+                              <div key={btnKey} className="flex flex-wrap items-center justify-between gap-2 rounded border bg-muted/40 px-2 py-1 text-xs">
+                                <div className="min-w-0">
+                                  <div className="font-medium">{s.product_name}</div>
+                                  <div className="text-muted-foreground">
+                                    {s.color || '—'} / {s.size || '—'}
+                                    {(s.sku || s.barcode) ? ` · ${s.sku || s.barcode}` : ''}
+                                  </div>
+                                </div>
+                                <Button
+                                  size="sm"
+                                  variant="default"
+                                  className="h-7 px-2 text-xs"
+                                  disabled={savingId === btnKey}
+                                  onClick={() => handleApproveSuggestion(m, s)}
+                                >
+                                  {savingId === btnKey ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3 mr-1" />}
+                                  Aprovar
+                                </Button>
+                              </div>
+                            );
+                          })}
                         </div>
                       ) : (
-                        <span className="text-xs text-muted-foreground">Sem correspondência automática</span>
+                        <div className="text-xs text-muted-foreground">
+                          {m.match_reason || 'Sem correspondência automática'}
+                        </div>
                       )}
                     </TableCell>
                     <TableCell className="text-sm">{m.tiktok_stock ?? '—'}</TableCell>
-                    <TableCell>
+                    <TableCell className="max-w-xs">
                       <Badge variant={badge.variant}>{badge.label}</Badge>
+                      {m.sync_error && (
+                        <p className="mt-1 text-xs text-destructive break-words whitespace-normal">{m.sync_error}</p>
+                      )}
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
@@ -243,6 +400,17 @@ export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Prop
                           <Link2 className="h-3.5 w-3.5 mr-1" />
                           {m.product_id ? 'Trocar' : 'Vincular'}
                         </Button>
+                        {!m.product_id && suggestions.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title="Ignorar sugestão"
+                            disabled={savingId === m.id}
+                            onClick={() => handleDismissSuggestion(m)}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         {m.product_id && (
                           <Button size="sm" variant="ghost" disabled={savingId === m.id} onClick={() => handleUnlink(m)}>
                             <Unlink className="h-3.5 w-3.5" />
@@ -255,6 +423,13 @@ export default function TikTokMappingsTab({ mappings, summary, onRefresh }: Prop
               })}
             </TableBody>
           </Table>
+          {filtered.length > 200 && !showAllRows && (
+            <div className="border-t p-3 text-center">
+              <Button size="sm" variant="outline" onClick={() => setShowAllRows(true)}>
+                Mostrar todos os {filtered.length} SKUs
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 

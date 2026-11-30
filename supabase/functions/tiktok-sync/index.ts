@@ -24,6 +24,13 @@ import {
   DEFAULT_TIKTOK_STORE_ID,
   type TikTokContext,
 } from "../_shared/tiktokClient.ts";
+import {
+  buildLocalCatalogIndex,
+  matchTikTokSku,
+  isUpdatableTikTokStatus,
+  extractColorAndSize,
+  type LocalVariationEntry,
+} from "../_shared/tiktokSmartMatch.ts";
 
 /* ---------------------- AUTH HELPERS ---------------------- */
 
@@ -287,19 +294,26 @@ async function computeMappingSummary(supabase: any) {
   let totalSkus = 0;
   let matchedSkus = 0;
   let unmatchedSkus = 0;
+  let suggestedSkus = 0;
+  let errorSkus = 0;
 
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("tiktok_product_mappings")
-      .select("tiktok_product_id, product_id")
+      .select("tiktok_product_id, product_id, sync_status")
       .range(from, from + 999);
     if (error) throw error;
     const rows = data || [];
     for (const r of rows) {
       listingIds.add(String(r.tiktok_product_id));
       totalSkus++;
-      if (r.product_id) matchedSkus++;
-      else unmatchedSkus++;
+      if (r.product_id) {
+        matchedSkus++;
+        if (r.sync_status === "error") errorSkus++;
+      } else {
+        unmatchedSkus++;
+        if (r.sync_status === "suggested") suggestedSkus++;
+      }
     }
     if (rows.length < 1000) break;
   }
@@ -314,8 +328,18 @@ async function computeMappingSummary(supabase: any) {
     total_skus: totalSkus,
     matched_skus: matchedSkus,
     unmatched_skus: unmatchedSkus,
+    suggested_skus: suggestedSkus,
+    error_skus: errorSkus,
     pending_queue_count: pendingQueue || 0,
   };
+}
+
+function formatSalesAttributes(salesAttributes: any): string | null {
+  if (!Array.isArray(salesAttributes) || salesAttributes.length === 0) return null;
+  const parts = salesAttributes
+    .map((a: any) => String(a?.value_name || "").trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join(" / ") : null;
 }
 
 /** Pulls TikTok catalog via API 202309 in fast paginated batches with in-memory SKU matching. */
@@ -369,8 +393,9 @@ async function pullProducts(
 
         let productId: string | null = null;
         let variationId: string | null = null;
+        const isDeleted = String(p.status || "").toUpperCase() === "DELETED";
 
-        if (lookupKey) {
+        if (lookupKey && !isDeleted) {
           const vMatch = variationByKey.get(lookupKey);
           if (vMatch) {
             productId = vMatch.product_id;
@@ -400,6 +425,7 @@ async function pullProducts(
         const skuStock = Array.isArray(sku.inventory)
           ? sku.inventory.reduce((s: number, inv: any) => s + Number(inv?.quantity || 0), 0)
           : null;
+        const variantName = formatSalesAttributes(sku.sales_attributes);
 
         batchRows.push({
           tiktok_product_id: tiktokProductId,
@@ -407,12 +433,12 @@ async function pullProducts(
           seller_sku: sellerSku,
           tiktok_title: p.title || null,
           tiktok_status: p.status || null,
+          ...(variantName ? { tiktok_variant_name: variantName } : {}),
           tiktok_price: skuPrice,
           tiktok_stock: skuStock,
           product_id: productId,
           variation_id: variationId,
           sync_status: productId ? "linked" : "unmatched",
-          sync_error: null,
           last_synced_at: nowIso,
         });
       }
@@ -469,6 +495,259 @@ async function pullProducts(
     matched,
     unmatched: processed - matched,
     unmatchedSample,
+    summary,
+  };
+}
+
+/* ---------------------- SMART AUTO-MATCHING & PRODUCT INSPECT ---------------------- */
+
+async function inspectProduct(supabase: any, ctx: TikTokContext, tiktokProductId: string) {
+  const pid = String(tiktokProductId || "").trim();
+  if (!pid) throw new Error("Informe o tiktok_product_id.");
+  const detail = await tiktokRequest(ctx, "GET", `/product/202309/products/${pid}`, { supabase });
+  const skus = Array.isArray(detail?.skus) ? detail.skus : [];
+  const listingStatus = detail?.status ? String(detail.status) : null;
+
+  for (let i = 0; i < skus.length; i += 25) {
+    const chunk = skus.slice(i, i + 25);
+    await Promise.all(
+      chunk.map(async (s: any) => {
+        const skuId = s?.id ? String(s.id) : "";
+        if (!skuId) return;
+        const variantName = formatSalesAttributes(s.sales_attributes);
+        const patch: Record<string, unknown> = {};
+        if (variantName) patch.tiktok_variant_name = variantName;
+        if (listingStatus) patch.tiktok_status = listingStatus;
+        if (Object.keys(patch).length > 0) {
+          await supabase
+            .from("tiktok_product_mappings")
+            .update(patch)
+            .eq("tiktok_product_id", pid)
+            .eq("tiktok_sku_id", skuId);
+        }
+      }),
+    );
+  }
+
+  return {
+    id: String(detail?.id || pid),
+    title: detail?.title || null,
+    status: listingStatus,
+    skus: skus.map((s: any) => ({
+      id: String(s.id || ""),
+      seller_sku: s.seller_sku || null,
+      variant_name: formatSalesAttributes(s.sales_attributes),
+      sales_attributes: s.sales_attributes || [],
+      inventory: s.inventory || [],
+    })),
+  };
+}
+
+async function loadLocalCatalogEntries(supabase: any): Promise<LocalVariationEntry[]> {
+  const productsMap = new Map<string, string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("products").select("id, name").range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    for (const p of rows) productsMap.set(p.id, p.name || "");
+    if (rows.length < 1000) break;
+  }
+
+  const variations: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("product_variations")
+      .select("id, product_id, sku, barcode")
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    variations.push(...rows);
+    if (rows.length < 1000) break;
+  }
+
+  const attrMap = new Map<string, { color: string; size: string }>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("product_variation_values")
+      .select("variation_id, product_attribute_values(value, product_attributes(name))")
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    for (const row of rows) {
+      const attrName = String(row.product_attribute_values?.product_attributes?.name || "").toUpperCase();
+      const val = String(row.product_attribute_values?.value || "").trim();
+      if (!val) continue;
+      const cur = attrMap.get(row.variation_id) || { color: "", size: "" };
+      if (/COR|COLOR/.test(attrName)) cur.color = val;
+      else if (/TAM|SIZE/.test(attrName)) cur.size = val;
+      attrMap.set(row.variation_id, cur);
+    }
+    if (rows.length < 1000) break;
+  }
+
+  return variations.map((v) => {
+    const a = attrMap.get(v.id) || { color: "", size: "" };
+    return {
+      product_id: v.product_id,
+      product_name: productsMap.get(v.product_id) || "",
+      variation_id: v.id,
+      sku: v.sku || null,
+      barcode: v.barcode || null,
+      color: a.color,
+      size: a.size,
+    };
+  });
+}
+
+async function smartMatchUnlinked(supabase: any, ctx: TikTokContext, enrichVariants = true) {
+  const allMappings: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("tiktok_product_mappings")
+      .select("id, tiktok_product_id, tiktok_sku_id, seller_sku, tiktok_title, tiktok_status, tiktok_variant_name, product_id, variation_id")
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    allMappings.push(...rows);
+    if (rows.length < 1000) break;
+  }
+
+  const preferredByListing = new Map<string, Set<string>>();
+  for (const m of allMappings) {
+    if (m.product_id) {
+      const set = preferredByListing.get(m.tiktok_product_id) || new Set<string>();
+      set.add(m.product_id);
+      preferredByListing.set(m.tiktok_product_id, set);
+    }
+  }
+
+  const unlinked = allMappings.filter((m) => !m.product_id);
+
+  // Enrich TikTok sales_attributes only for active listings with SKUs that cannot be parsed from seller_sku
+  if (enrichVariants && ctx.accessToken && ctx.shopCipher) {
+    const listingsNeedingVariants = Array.from(
+      new Set(
+        unlinked
+          .filter(
+            (m) =>
+              !m.tiktok_variant_name &&
+              isUpdatableTikTokStatus(m.tiktok_status) &&
+              !extractColorAndSize(m.seller_sku, null),
+          )
+          .map((m) => String(m.tiktok_product_id)),
+      ),
+    );
+    for (let i = 0; i < listingsNeedingVariants.length; i += 5) {
+      const batch = listingsNeedingVariants.slice(i, i + 5);
+      await Promise.all(
+        batch.map(async (tid) => {
+          try {
+            const detail = await inspectProduct(supabase, ctx, tid);
+            const bySkuId = new Map(detail.skus.map((s: any) => [s.id, s.variant_name]));
+            for (const m of unlinked) {
+              if (m.tiktok_product_id === tid && m.tiktok_sku_id) {
+                const vn = bySkuId.get(String(m.tiktok_sku_id));
+                if (vn) m.tiktok_variant_name = vn;
+                if (detail.status) m.tiktok_status = detail.status;
+              }
+            }
+          } catch (e) {
+            console.error(`Failed to enrich TikTok product ${tid}:`, e);
+          }
+        }),
+      );
+    }
+  }
+
+  const localEntries = await loadLocalCatalogEntries(supabase);
+  const catalog = buildLocalCatalogIndex(localEntries);
+
+  const newlyLinkedIds: string[] = [];
+  let suggestedCount = 0;
+  let unmatchedCount = 0;
+  const reasonCounts: Record<string, number> = {};
+  const sampleSuggestions: Array<{ seller_sku: string | null; tiktok_title: string | null; candidates: string[] }> = [];
+  const nowIso = new Date().toISOString();
+
+  const dbUpdates: Array<{ id: string; patch: Record<string, unknown> }> = [];
+
+  for (const m of unlinked) {
+    const outcome = matchTikTokSku(m, catalog, preferredByListing.get(m.tiktok_product_id));
+    if (outcome.kind === "matched") {
+      newlyLinkedIds.push(m.id);
+      dbUpdates.push({
+        id: m.id,
+        patch: {
+          product_id: outcome.match.product_id,
+          variation_id: outcome.match.variation_id,
+          sync_status: "linked",
+          sync_error: null,
+          suggested_matches: null,
+          match_reason: outcome.reason,
+          last_synced_at: nowIso,
+        },
+      });
+    } else if (outcome.kind === "suggested") {
+      suggestedCount++;
+      dbUpdates.push({
+        id: m.id,
+        patch: {
+          sync_status: "suggested",
+          suggested_matches: outcome.suggestions,
+          match_reason: outcome.reason,
+        },
+      });
+      if (sampleSuggestions.length < 25) {
+        sampleSuggestions.push({
+          seller_sku: m.seller_sku,
+          tiktok_title: m.tiktok_title,
+          candidates: outcome.suggestions.map((s) => `${s.product_name} (${s.color}/${s.size})`),
+        });
+      }
+    } else {
+      unmatchedCount++;
+      const bucket = outcome.reason.replace(/\s*\([^)]*\)/g, "").trim();
+      reasonCounts[bucket] = (reasonCounts[bucket] || 0) + 1;
+      dbUpdates.push({
+        id: m.id,
+        patch: {
+          sync_status: "unmatched",
+          suggested_matches: null,
+          match_reason: outcome.reason,
+        },
+      });
+    }
+  }
+
+  for (let i = 0; i < dbUpdates.length; i += 25) {
+    const chunk = dbUpdates.slice(i, i + 25);
+    await Promise.all(
+      chunk.map(async (u) => {
+        const { error } = await supabase.from("tiktok_product_mappings").update(u.patch).eq("id", u.id);
+        if (error) throw error;
+      }),
+    );
+  }
+
+  const summary = await computeMappingSummary(supabase);
+  await logSync(
+    supabase,
+    "smart-match",
+    "inbound",
+    "success",
+    newlyLinkedIds.length,
+    0,
+    `Vínculo inteligente: ${newlyLinkedIds.length} vinculados · ${suggestedCount} sugestões · ${unmatchedCount} sem correspondência`,
+    { auto_linked: newlyLinkedIds.length, suggested: suggestedCount, unmatched: unmatchedCount, reasonCounts },
+  );
+
+  return {
+    auto_linked: newlyLinkedIds.length,
+    suggested: suggestedCount,
+    unmatched: unmatchedCount,
+    newly_linked_ids: newlyLinkedIds,
+    unmatched_reasons: reasonCounts,
+    sample_suggestions: sampleSuggestions,
     summary,
   };
 }
@@ -770,7 +1049,7 @@ async function loadAllLinkedMappings(supabase: any) {
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("tiktok_product_mappings")
-      .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id, last_pushed_stock")
+      .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id, last_pushed_stock, tiktok_status, tiktok_stock, seller_sku, sync_status")
       .not("product_id", "is", null)
       .neq("tiktok_sku_id", "")
       .range(from, from + 999);
@@ -782,17 +1061,47 @@ async function loadAllLinkedMappings(supabase: any) {
   return all;
 }
 
-async function pushStock(supabase: any, ctx: TikTokContext, onlyChanged = false) {
-  const mappings = await loadAllLinkedMappings(supabase);
+async function pushStock(
+  supabase: any,
+  ctx: TikTokContext,
+  opts: { onlyChanged?: boolean; onlyErrors?: boolean; mappingIds?: string[] } = {},
+) {
+  let mappings: any[] = [];
+  if (Array.isArray(opts.mappingIds) && opts.mappingIds.length > 0) {
+    for (let i = 0; i < opts.mappingIds.length; i += 200) {
+      const chunk = opts.mappingIds.slice(i, i + 200);
+      const { data, error } = await supabase
+        .from("tiktok_product_mappings")
+        .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id, last_pushed_stock, tiktok_status, tiktok_stock, seller_sku, sync_status")
+        .in("id", chunk)
+        .not("product_id", "is", null)
+        .neq("tiktok_sku_id", "");
+      if (error) throw error;
+      mappings.push(...(data || []));
+    }
+  } else {
+    const all = await loadAllLinkedMappings(supabase);
+    mappings = opts.onlyErrors ? all.filter((m) => m.sync_status === "error") : all;
+  }
+
   if (mappings.length === 0) {
-    const msg = "Nenhum SKU vinculado. Importe ou publique produtos primeiro.";
+    const msg = opts.onlyErrors
+      ? "Nenhum SKU com erro para reenviar."
+      : "Nenhum SKU vinculado. Importe ou publique produtos primeiro.";
     await logSync(supabase, "push-stock", "outbound", "success", 0, 0, msg);
-    return { processed: 0, failed: 0, skipped: 0, message: msg };
+    return { processed: 0, failed: 0, skipped: 0, skipped_non_updatable: 0, errors: [], diff: { up: 0, down: 0, zeroed: 0, unchanged: 0 }, message: msg };
   }
 
   const res = await pushStockForMappings(supabase, ctx, mappings, {
-    onlyChanged,
-    logType: onlyChanged ? "stock-reconcile" : "push-stock",
+    onlyChanged: Boolean(opts.onlyChanged),
+    includeNonUpdatable: Boolean(opts.onlyErrors),
+    logType: opts.onlyErrors
+      ? "retry-errors"
+      : opts.mappingIds?.length
+        ? "push-stock-selected"
+        : opts.onlyChanged
+          ? "stock-reconcile"
+          : "push-stock",
   });
 
   await supabase
@@ -824,7 +1133,7 @@ async function flushStockQueue(supabase: any, ctx: TikTokContext) {
   const productIds = Array.from(new Set(pending.map((r: any) => r.product_id)));
   const { data: mappings } = await supabase
     .from("tiktok_product_mappings")
-    .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id, last_pushed_stock")
+    .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id, last_pushed_stock, tiktok_status, tiktok_stock, seller_sku")
     .in("product_id", productIds)
     .neq("tiktok_sku_id", "");
 
@@ -930,7 +1239,7 @@ async function cronSync(supabase: any, ctx: TikTokContext) {
   if (ctx.config.auto_sync_stock) {
     try {
       result.stock_queue = await flushStockQueue(supabase, ctx);
-      result.stock_reconcile = await pushStock(supabase, ctx, true);
+      result.stock_reconcile = await pushStock(supabase, ctx, { onlyChanged: true });
     } catch (err) {
       const msg = String((err as Error)?.message || err);
       result.stock_error = msg;
@@ -1083,13 +1392,40 @@ serve(async (req) => {
             variation_id: variationId,
             sync_status: "linked",
             sync_error: null,
+            suggested_matches: null,
+            match_reason: body.from_suggestion ? "Sugestão aprovada manualmente" : "Vinculado manualmente",
             last_synced_at: new Date().toISOString(),
           })
           .eq("id", mappingId)
           .select("*, products(name, price), product_variations(sku, price)")
           .single();
         if (error) throw error;
-        await logSync(supabase, "link-mapping", "inbound", "success", 1, 0, `SKU ${data.seller_sku || data.tiktok_sku_id} vinculado manualmente`);
+        await logSync(
+          supabase,
+          "link-mapping",
+          "inbound",
+          "success",
+          1,
+          0,
+          `SKU ${data.seller_sku || data.tiktok_sku_id} ${body.from_suggestion ? "aprovado" : "vinculado manualmente"}`,
+        );
+        return jsonResponse(data);
+      }
+
+      case "dismiss-suggestion": {
+        const mappingId = String(body.mapping_id || "").trim();
+        if (!mappingId) throw new Error("Informe o ID do vínculo.");
+        const { data, error } = await supabase
+          .from("tiktok_product_mappings")
+          .update({
+            sync_status: "unmatched",
+            suggested_matches: null,
+            match_reason: "Sugestão ignorada manualmente",
+          })
+          .eq("id", mappingId)
+          .select()
+          .single();
+        if (error) throw error;
         return jsonResponse(data);
       }
 
@@ -1103,6 +1439,8 @@ serve(async (req) => {
             variation_id: null,
             sync_status: "unmatched",
             sync_error: null,
+            suggested_matches: null,
+            match_reason: null,
           })
           .eq("id", mappingId)
           .select()
@@ -1130,6 +1468,12 @@ serve(async (req) => {
           }),
         );
 
+      case "inspect-product":
+        return jsonResponse(await inspectProduct(supabase, ctx, String(body.tiktok_product_id || "")));
+
+      case "smart-match":
+        return jsonResponse(await smartMatchUnlinked(supabase, ctx, body.enrich_variants !== false));
+
       case "publish-products":
         return jsonResponse(
           await publishProducts(supabase, ctx, body.product_ids || [], {
@@ -1142,7 +1486,13 @@ serve(async (req) => {
         );
 
       case "push-stock":
-        return jsonResponse(await pushStock(supabase, ctx, Boolean(body.only_changed)));
+        return jsonResponse(
+          await pushStock(supabase, ctx, {
+            onlyChanged: Boolean(body.only_changed),
+            onlyErrors: Boolean(body.only_errors),
+            mappingIds: Array.isArray(body.mapping_ids) ? body.mapping_ids : undefined,
+          }),
+        );
 
       case "flush-stock-queue":
         return jsonResponse(await flushStockQueue(supabase, ctx));

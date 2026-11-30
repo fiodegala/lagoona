@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
+import { isUpdatableTikTokStatus } from "./tiktokSmartMatch.ts";
 
 export { corsHeaders };
 
@@ -428,13 +429,31 @@ export async function pushStockForMappings(
     product_id: string;
     variation_id: string | null;
     last_pushed_stock?: number | null;
+    tiktok_status?: string | null;
+    tiktok_stock?: number | null;
+    seller_sku?: string | null;
   }>,
-  opts: { onlyChanged?: boolean; logType?: string } = {},
+  opts: { onlyChanged?: boolean; logType?: string; includeNonUpdatable?: boolean } = {},
 ) {
   const stockStoreId = ctx.config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
-  const linked = mappings.filter((m) => m.product_id && m.tiktok_sku_id && m.tiktok_sku_id.trim() !== "");
+  let skippedNonUpdatable = 0;
+  const linked = mappings.filter((m) => {
+    if (!m.product_id || !m.tiktok_sku_id || m.tiktok_sku_id.trim() === "") return false;
+    if (!opts.includeNonUpdatable && !isUpdatableTikTokStatus(m.tiktok_status)) {
+      skippedNonUpdatable++;
+      return false;
+    }
+    return true;
+  });
   if (linked.length === 0) {
-    return { processed: 0, failed: 0, skipped: 0, errors: [] as string[] };
+    return {
+      processed: 0,
+      failed: 0,
+      skipped: 0,
+      skipped_non_updatable: skippedNonUpdatable,
+      errors: [] as string[],
+      diff: { up: 0, down: 0, zeroed: 0, unchanged: 0 },
+    };
   }
 
   const { data: storeRow } = await supabase
@@ -453,7 +472,10 @@ export async function pushStockForMappings(
 
   const grouped = new Map<
     string,
-    { skus: Array<{ id: string; inventory: Array<Record<string, unknown>> }>; rows: Array<{ id: string; qty: number }> }
+    {
+      skus: Array<{ id: string; inventory: Array<Record<string, unknown>> }>;
+      rows: Array<{ id: string; skuId: string; sellerSku: string | null; before: number | null; qty: number }>;
+    }
   >();
   let skipped = 0;
 
@@ -469,13 +491,20 @@ export async function pushStockForMappings(
       id: String(m.tiktok_sku_id),
       inventory: [warehouseId ? { warehouse_id: warehouseId, quantity } : { quantity }],
     });
-    entry.rows.push({ id: m.id, qty: quantity });
+    entry.rows.push({
+      id: m.id,
+      skuId: String(m.tiktok_sku_id),
+      sellerSku: m.seller_sku ?? null,
+      before: m.tiktok_stock ?? null,
+      qty: quantity,
+    });
     grouped.set(m.tiktok_product_id, entry);
   }
 
   let processed = 0;
   let failed = 0;
   const errors: string[] = [];
+  const diff = { up: 0, down: 0, zeroed: 0, unchanged: 0 };
   const entries = Array.from(grouped.entries());
 
   // Process in parallel batches of 5 to avoid timeouts while respecting TikTok rate limits
@@ -484,23 +513,55 @@ export async function pushStockForMappings(
     await Promise.all(
       batch.map(async ([tiktokProductId, entry]) => {
         try {
-          await tiktokRequest(ctx, "POST", `/product/202309/products/${tiktokProductId}/inventory/update`, {
+          const resp = await tiktokRequest(ctx, "POST", `/product/202309/products/${tiktokProductId}/inventory/update`, {
             body: { skus: entry.skus },
             supabase,
           });
-          processed += entry.skus.length;
+          const perSkuErr = new Map<string, string>();
+          const respErrors = Array.isArray(resp?.errors) ? resp.errors : [];
+          for (const e of respErrors) {
+            const sid = String(e?.detail?.sku_id || e?.sku_id || "");
+            const emsg = String(e?.message || e?.detail?.extra_errors?.[0]?.message || JSON.stringify(e));
+            if (sid) perSkuErr.set(sid, emsg);
+          }
+
           const nowIso = new Date().toISOString();
-          for (const r of entry.rows) {
-            await supabase
-              .from("tiktok_product_mappings")
-              .update({
-                sync_status: "synced",
-                sync_error: null,
-                last_pushed_stock: r.qty,
-                tiktok_stock: r.qty,
-                last_synced_at: nowIso,
-              })
-              .eq("id", r.id);
+          for (let j = 0; j < entry.rows.length; j += 25) {
+            const chunk = entry.rows.slice(j, j + 25);
+            await Promise.all(
+              chunk.map(async (r) => {
+                const skuErr = perSkuErr.get(r.skuId);
+                if (skuErr) {
+                  failed++;
+                  errors.push(`Produto ${tiktokProductId} SKU ${r.sellerSku || r.skuId}: ${skuErr}`);
+                  await supabase
+                    .from("tiktok_product_mappings")
+                    .update({ sync_status: "error", sync_error: skuErr.slice(0, 500) })
+                    .eq("id", r.id);
+                } else {
+                  processed++;
+                  if (r.before !== null) {
+                    if (r.qty > r.before) diff.up++;
+                    else if (r.qty < r.before) {
+                      diff.down++;
+                      if (r.qty === 0) diff.zeroed++;
+                    } else diff.unchanged++;
+                  } else if (r.qty === 0) {
+                    diff.zeroed++;
+                  }
+                  await supabase
+                    .from("tiktok_product_mappings")
+                    .update({
+                      sync_status: "synced",
+                      sync_error: null,
+                      last_pushed_stock: r.qty,
+                      tiktok_stock: r.qty,
+                      last_synced_at: nowIso,
+                    })
+                    .eq("id", r.id);
+                }
+              }),
+            );
           }
         } catch (err) {
           failed += entry.skus.length;
@@ -529,7 +590,7 @@ export async function pushStockForMappings(
     );
   }
 
-  return { processed, failed, skipped, errors };
+  return { processed, failed, skipped, skipped_non_updatable: skippedNonUpdatable, errors, diff };
 }
 
 /** Deducts or restores stock strictly on the configured stock store. */

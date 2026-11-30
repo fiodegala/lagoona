@@ -92,6 +92,13 @@
       "when": 1796037522769,
       "tag": "0012_tiktok_shop_full_integration",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796042339228,
+      "tag": "0013_tiktok_smart_match_columns",
+      "breakpoints": true
     }
   ]
 }
