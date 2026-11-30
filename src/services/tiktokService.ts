@@ -5,10 +5,17 @@ export interface TikTokConfig {
   shop_id: string | null;
   shop_name: string | null;
   store_id: string | null;
+  stock_store_id: string | null;
+  sales_store_id: string | null;
   is_active: boolean;
   auto_sync_stock: boolean;
   auto_sync_price: boolean;
   auto_import_orders: boolean;
+  default_weight_kg: number;
+  default_length_cm: number;
+  default_width_cm: number;
+  default_height_cm: number;
+  default_save_mode: 'LISTING' | 'DRAFT';
   last_sync_at: string | null;
   last_order_sync_at: string | null;
 }
@@ -29,24 +36,64 @@ export interface TikTokProductMapping {
   tiktok_product_id: string;
   tiktok_sku_id: string | null;
   seller_sku: string | null;
+  tiktok_title: string | null;
+  tiktok_status: string | null;
+  tiktok_price: number | null;
+  tiktok_stock: number | null;
+  last_pushed_stock: number | null;
   product_id: string | null;
   variation_id: string | null;
   sync_status: string;
   sync_error: string | null;
   last_synced_at: string | null;
-  products?: { name: string } | null;
-  product_variations?: { sku: string | null } | null;
+  products?: { name: string; price?: number } | null;
+  product_variations?: { sku: string | null; price?: number | null } | null;
 }
 
 export interface TikTokOrderMapping {
   id: string;
   tiktok_order_id: string;
   order_id: string | null;
+  pos_sale_id: string | null;
+  buyer_name: string | null;
+  items_count: number;
   tiktok_status: string | null;
   local_status: string | null;
   total: number | null;
   stock_deducted: boolean;
+  stock_restored: boolean;
   created_at: string;
+}
+
+export interface TikTokMappingSummary {
+  total_listings: number;
+  total_skus: number;
+  matched_skus: number;
+  unmatched_skus: number;
+  pending_queue_count: number;
+}
+
+export interface TikTokPullBatchResult {
+  done: boolean;
+  next_page_token: string | null;
+  pages_fetched: number;
+  listings_count: number;
+  processed: number;
+  matched: number;
+  unmatched: number;
+  unmatchedSample: { tiktok_product_id: string; title: string; seller_sku: string | null }[];
+  summary: TikTokMappingSummary | null;
+}
+
+export interface TikTokPublishResult {
+  published: Array<{
+    product_id: string;
+    product_name: string;
+    tiktok_product_id: string;
+    category_id: string;
+    skus_created: number;
+  }>;
+  failed: Array<{ product_id: string; error: string }>;
 }
 
 async function callTikTok<T>(action: string, body?: Record<string, unknown>): Promise<T> {
@@ -95,8 +142,55 @@ export const tiktokService = {
   getConfig: () => callTikTok<TikTokConfig>('get-config'),
   saveConfig: (config: Partial<TikTokConfig>) => callTikTok<TikTokConfig>('save-config', config as Record<string, unknown>),
 
-  pullProducts: () =>
-    callTikTok<{ processed: number; matched: number; unmatched: number; unmatchedSample: { title: string; seller_sku: string | null }[] }>('pull-products'),
+  pullProductsBatch: (pageToken?: string, maxPages = 5) =>
+    callTikTok<TikTokPullBatchResult>('pull-products', {
+      ...(pageToken ? { page_token: pageToken } : {}),
+      max_pages: maxPages,
+    }),
+  pullProducts: async (onProgress?: (info: { pages: number; listings: number; skus: number }) => void) => {
+    let pageToken: string | undefined;
+    let pages = 0;
+    let listings = 0;
+    let skus = 0;
+    let matched = 0;
+    let unmatched = 0;
+    let finalSummary: TikTokMappingSummary | null = null;
+
+    for (let batch = 0; batch < 40; batch++) {
+      const res = await callTikTok<TikTokPullBatchResult>('pull-products', {
+        ...(pageToken ? { page_token: pageToken } : {}),
+        max_pages: 5,
+      });
+      pages += res.pages_fetched;
+      listings += res.listings_count;
+      skus += res.processed;
+      matched += res.matched;
+      unmatched += res.unmatched;
+      onProgress?.({ pages, listings, skus });
+      if (res.summary) finalSummary = res.summary;
+      if (res.done || !res.next_page_token) break;
+      pageToken = res.next_page_token;
+    }
+
+    return {
+      listings: finalSummary?.total_listings ?? listings,
+      processed: finalSummary?.total_skus ?? skus,
+      matched: finalSummary?.matched_skus ?? matched,
+      unmatched: finalSummary?.unmatched_skus ?? unmatched,
+    };
+  },
+  publishProducts: (
+    productIds: string[],
+    overrides?: { save_mode?: 'LISTING' | 'DRAFT'; weight_kg?: number; length_cm?: number; width_cm?: number; height_cm?: number },
+  ) => callTikTok<TikTokPublishResult>('publish-products', { product_ids: productIds, ...overrides }),
+  linkMapping: (mappingId: string, productId: string, variationId: string | null) =>
+    callTikTok<TikTokProductMapping>('link-mapping', {
+      mapping_id: mappingId,
+      product_id: productId,
+      variation_id: variationId,
+    }),
+  unlinkMapping: (mappingId: string) => callTikTok<TikTokProductMapping>('unlink-mapping', { mapping_id: mappingId }),
+  getMappingSummary: () => callTikTok<TikTokMappingSummary>('get-mapping-summary'),
   pushStock: () => callTikTok<{ processed: number; failed: number; message?: string }>('push-stock'),
   pullOrders: (sinceHours = 72) =>
     callTikTok<{ processed: number; created: number; updated: number; failed: number }>('pull-orders', { sinceHours }),

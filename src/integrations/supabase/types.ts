@@ -3435,13 +3435,21 @@ export type Database = {
           auto_sync_price: boolean
           auto_sync_stock: boolean
           created_at: string
+          default_height_cm: number
+          default_length_cm: number
+          default_save_mode: string
+          default_weight_kg: number
+          default_width_cm: number
           id: string
           is_active: boolean
           last_order_sync_at: string | null
           last_sync_at: string | null
+          sales_store_id: string | null
           shop_cipher: string | null
           shop_id: string | null
           shop_name: string | null
+          singleton_key: boolean
+          stock_store_id: string | null
           store_id: string | null
           updated_at: string
         }
@@ -3450,13 +3458,21 @@ export type Database = {
           auto_sync_price?: boolean
           auto_sync_stock?: boolean
           created_at?: string
+          default_height_cm?: number
+          default_length_cm?: number
+          default_save_mode?: string
+          default_weight_kg?: number
+          default_width_cm?: number
           id?: string
           is_active?: boolean
           last_order_sync_at?: string | null
           last_sync_at?: string | null
+          sales_store_id?: string | null
           shop_cipher?: string | null
           shop_id?: string | null
           shop_name?: string | null
+          singleton_key?: boolean
+          stock_store_id?: string | null
           store_id?: string | null
           updated_at?: string
         }
@@ -3465,17 +3481,39 @@ export type Database = {
           auto_sync_price?: boolean
           auto_sync_stock?: boolean
           created_at?: string
+          default_height_cm?: number
+          default_length_cm?: number
+          default_save_mode?: string
+          default_weight_kg?: number
+          default_width_cm?: number
           id?: string
           is_active?: boolean
           last_order_sync_at?: string | null
           last_sync_at?: string | null
+          sales_store_id?: string | null
           shop_cipher?: string | null
           shop_id?: string | null
           shop_name?: string | null
+          singleton_key?: boolean
+          stock_store_id?: string | null
           store_id?: string | null
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "tiktok_integration_sales_store_id_fkey"
+            columns: ["sales_store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tiktok_integration_stock_store_id_fkey"
+            columns: ["stock_store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "tiktok_integration_store_id_fkey"
             columns: ["store_id"]
@@ -3485,38 +3523,68 @@ export type Database = {
           },
         ]
       }
-      tiktok_order_mappings: {
+      tiktok_internal_secrets: {
         Row: {
           created_at: string
+          id: number
+          trigger_token: string
+        }
+        Insert: {
+          created_at?: string
+          id?: number
+          trigger_token?: string
+        }
+        Update: {
+          created_at?: string
+          id?: number
+          trigger_token?: string
+        }
+        Relationships: []
+      }
+      tiktok_order_mappings: {
+        Row: {
+          buyer_name: string | null
+          created_at: string
           id: string
+          items_count: number
           local_status: string | null
           order_id: string | null
+          pos_sale_id: string | null
           raw_payload: Json | null
           stock_deducted: boolean
+          stock_restored: boolean
           tiktok_order_id: string
           tiktok_status: string | null
           total: number | null
           updated_at: string
         }
         Insert: {
+          buyer_name?: string | null
           created_at?: string
           id?: string
+          items_count?: number
           local_status?: string | null
           order_id?: string | null
+          pos_sale_id?: string | null
           raw_payload?: Json | null
           stock_deducted?: boolean
+          stock_restored?: boolean
           tiktok_order_id: string
           tiktok_status?: string | null
           total?: number | null
           updated_at?: string
         }
         Update: {
+          buyer_name?: string | null
           created_at?: string
           id?: string
+          items_count?: number
           local_status?: string | null
           order_id?: string | null
+          pos_sale_id?: string | null
           raw_payload?: Json | null
           stock_deducted?: boolean
+          stock_restored?: boolean
           tiktok_order_id?: string
           tiktok_status?: string | null
           total?: number | null
@@ -3530,45 +3598,67 @@ export type Database = {
             referencedRelation: "orders"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "tiktok_order_mappings_pos_sale_id_fkey"
+            columns: ["pos_sale_id"]
+            isOneToOne: false
+            referencedRelation: "pos_sales"
+            referencedColumns: ["id"]
+          },
         ]
       }
       tiktok_product_mappings: {
         Row: {
           created_at: string
           id: string
+          last_pushed_stock: number | null
           last_synced_at: string | null
           product_id: string | null
           seller_sku: string | null
           sync_error: string | null
           sync_status: string
+          tiktok_price: number | null
           tiktok_product_id: string
           tiktok_sku_id: string | null
+          tiktok_status: string | null
+          tiktok_stock: number | null
+          tiktok_title: string | null
           updated_at: string
           variation_id: string | null
         }
         Insert: {
           created_at?: string
           id?: string
+          last_pushed_stock?: number | null
           last_synced_at?: string | null
           product_id?: string | null
           seller_sku?: string | null
           sync_error?: string | null
           sync_status?: string
+          tiktok_price?: number | null
           tiktok_product_id: string
           tiktok_sku_id?: string | null
+          tiktok_status?: string | null
+          tiktok_stock?: number | null
+          tiktok_title?: string | null
           updated_at?: string
           variation_id?: string | null
         }
         Update: {
           created_at?: string
           id?: string
+          last_pushed_stock?: number | null
           last_synced_at?: string | null
           product_id?: string | null
           seller_sku?: string | null
           sync_error?: string | null
           sync_status?: string
+          tiktok_price?: number | null
           tiktok_product_id?: string
           tiktok_sku_id?: string | null
+          tiktok_status?: string | null
+          tiktok_stock?: number | null
+          tiktok_title?: string | null
           updated_at?: string
           variation_id?: string | null
         }
@@ -3582,6 +3672,64 @@ export type Database = {
           },
           {
             foreignKeyName: "tiktok_product_mappings_variation_id_fkey"
+            columns: ["variation_id"]
+            isOneToOne: false
+            referencedRelation: "product_variations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      tiktok_stock_sync_queue: {
+        Row: {
+          id: string
+          last_error: string | null
+          processed_at: string | null
+          product_id: string
+          quantity: number
+          queued_at: string
+          store_id: string
+          variation_id: string | null
+          variation_key: string
+        }
+        Insert: {
+          id?: string
+          last_error?: string | null
+          processed_at?: string | null
+          product_id: string
+          quantity?: number
+          queued_at?: string
+          store_id: string
+          variation_id?: string | null
+          variation_key?: string
+        }
+        Update: {
+          id?: string
+          last_error?: string | null
+          processed_at?: string | null
+          product_id?: string
+          quantity?: number
+          queued_at?: string
+          store_id?: string
+          variation_id?: string | null
+          variation_key?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tiktok_stock_sync_queue_product_id_fkey"
+            columns: ["product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tiktok_stock_sync_queue_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tiktok_stock_sync_queue_variation_id_fkey"
             columns: ["variation_id"]
             isOneToOne: false
             referencedRelation: "product_variations"

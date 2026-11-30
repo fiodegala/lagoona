@@ -1,22 +1,11 @@
-# Roadmap — Aba de Aniversariantes
+# Roadmap — Integração TikTok Shop
 
-- [x] Estrutura de dados de aniversariantes (`birthday_settings`, `birthday_viewers`, `birthday_reminders` e RPCs)
-- [x] Helpers e componentes base (`src/lib/birthdays.ts`, `BirthdayReminderView`, `BirthdayReminderPopup`)
-- [x] Adicionar campo `gift_image_url` em `birthday_settings` e upload da imagem do brinde
-- [x] Edge Function com Lovable AI para analisar a imagem do brinde e gerar automaticamente a mensagem de aniversário
-- [x] Exibir a imagem do brinde na pré-visualização e no pop-up (com botão de baixar/copiar imagem para anexar no WhatsApp)
-- [x] Finalizar página `/admin/aniversariantes` (Avisos, Regras com anexo + IA, Quem recebe) e conectar menu, rota e pop-up
-- [x] Testes automatizados e verificação no navegador
-
-# Etiquetas de ações no PDV
-
-- [x] Cadastro de etiquetas personalizáveis e vínculo na venda
-- [x] Seleção de etiqueta no PDV, preservada no rascunho e na sincronização
-- [x] Retorno por ação no dashboard com filtros existentes
-- [x] Testes e verificação autenticada do cadastro, seleção e rascunho; nenhuma venda real registrada na verificação
-
-# Seção de Etiquetas de ações
-
-- [x] Seção própria com abas de cadastro e resultados automáticos por etiqueta
-- [x] Selecionar etiquetas também ao finalizar a venda no PDV
-- [x] Testes e verificação autenticada do cadastro, painel automático, seleção no pagamento e preservação do rascunho; etiqueta temporária removida e nenhuma venda real registrada
+- [x] Passo 1: Limpar linhas duplicadas de `tiktok_integration`, aplicar migração (seletores de loja, dimensões padrão, constraint única de mapeamento, `pos_sale_id`/estorno em pedidos, fila + trigger de estoque) e corrigir `pull-products` paginado em lotes com `shop_cipher`, histórico e toast garantidos.
+- [x] Item 1: Publicação de produtos selecionados do sistema para o TikTok (`publish-products`) com upload de imagens, categoria recomendada, variações Cor/Tamanho, `seller_sku`, preço de varejo, peso/dimensões configuráveis + vínculo automático por SKU e vínculo manual na UI.
+- [x] Item 2: Sincronização de estoque exclusiva da loja Online (tempo real via fila/trigger + garantia no cron de 5 min), sem alterar nem zerar SKUs não vinculados.
+- [x] Item 3: Recebimento de pedidos por webhook (`tiktok-webhook` com verificação HMAC-SHA256) e rotina de 5 min, criando vendas em `pos_sales` na loja TikTok Shop (visíveis em Vendas e Dashboard), baixando estoque da loja Online, sem duplicidade e devolvendo estoque em cancelamentos.
+- [x] Item 4: Configuração com dois seletores (*Loja de estoque* = Online, *Loja das vendas* = TikTok Shop), peso/dimensões padrão e chaves desligadas ao final.
+- [x] Item 5: Renovação automática do access token antes do vencimento (em cada chamada e na rotina de 5 min).
+- [x] Item 6: Segurança — manter integração, envio de estoque e importação de pedidos desligados; exibir resumo dos vínculos (batendo vs sem correspondência) antes do primeiro envio de estoque.
+- [x] Rotina única a cada 5 minutos (`cron-sync`) configurada via managed scheduling.
+- [x] Verificação final: executar `Importar produtos` na loja real, validar build, testes e navegador, commitar alterações e entregar relatório + URL do webhook.

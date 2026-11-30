@@ -9,6 +9,16 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
 import {
@@ -18,8 +28,23 @@ import {
   type TikTokProductMapping,
   type TikTokOrderMapping,
   type TikTokAuthStatus,
+  type TikTokMappingSummary,
 } from '@/services/tiktokService';
-import { Loader2, RefreshCw, Download, Upload, PlugZap, ShoppingBag, KeyRound, Trash2, AlertTriangle } from 'lucide-react';
+import TikTokMappingsTab from '@/components/tiktok/TikTokMappingsTab';
+import TikTokPublishTab from '@/components/tiktok/TikTokPublishTab';
+import {
+  Loader2,
+  RefreshCw,
+  Download,
+  Upload,
+  PlugZap,
+  ShoppingBag,
+  KeyRound,
+  Trash2,
+  AlertTriangle,
+  Copy,
+  ShieldAlert,
+} from 'lucide-react';
 
 const statusVariant = (status: string) => {
   if (status === 'success' || status === 'linked' || status === 'synced') return 'default';
@@ -42,27 +67,42 @@ export default function TikTokIntegration() {
   const [logs, setLogs] = useState<TikTokSyncLog[]>([]);
   const [productMappings, setProductMappings] = useState<TikTokProductMapping[]>([]);
   const [orderMappings, setOrderMappings] = useState<TikTokOrderMapping[]>([]);
+  const [summary, setSummary] = useState<TikTokMappingSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [pullProgress, setPullProgress] = useState<string | null>(null);
+  const [confirmPushOpen, setConfirmPushOpen] = useState(false);
   const [authCode, setAuthCode] = useState('');
   const [serviceId, setServiceId] = useState('');
   const [authStatus, setAuthStatus] = useState<TikTokAuthStatus | null>(null);
   const [authWarning, setAuthWarning] = useState<string | null>(null);
+  const [weightKg, setWeightKg] = useState('0.3');
+  const [lengthCm, setLengthCm] = useState('25');
+  const [widthCm, setWidthCm] = useState('20');
+  const [heightCm, setHeightCm] = useState('5');
+
+  const webhookUrl = `https://${import.meta.env.VITE_SUPABASE_PROJECT_ID}.supabase.co/functions/v1/tiktok-webhook`;
 
   const loadAll = async () => {
     try {
-      const [cfg, status, logsData, prodMaps, orderMaps] = await Promise.all([
+      const [cfg, status, logsData, prodMaps, orderMaps, sum] = await Promise.all([
         tiktokService.getConfig(),
         tiktokService.authStatus().catch(() => null),
         tiktokService.getLogs(),
         tiktokService.getProductMappings(),
         tiktokService.getOrderMappings(),
+        tiktokService.getMappingSummary().catch(() => null),
       ]);
       setConfig(cfg);
+      setWeightKg(String(cfg.default_weight_kg ?? 0.3));
+      setLengthCm(String(cfg.default_length_cm ?? 25));
+      setWidthCm(String(cfg.default_width_cm ?? 20));
+      setHeightCm(String(cfg.default_height_cm ?? 5));
       setAuthStatus(status);
       setLogs(logsData);
       setProductMappings(prodMaps);
       setOrderMappings(orderMaps);
+      setSummary(sum);
     } catch (err) {
       toast({ title: 'Erro ao carregar', description: String((err as Error).message), variant: 'destructive' });
     } finally {
@@ -84,8 +124,10 @@ export default function TikTokIntegration() {
       await loadAll();
     } catch (err) {
       toast({ title: 'Falha na operação', description: String((err as Error).message), variant: 'destructive' });
+      await loadAll();
     } finally {
       setBusy(null);
+      setPullProgress(null);
     }
   };
 
@@ -98,6 +140,26 @@ export default function TikTokIntegration() {
       toast({ title: 'Erro ao salvar', description: String((err as Error).message), variant: 'destructive' });
     }
   };
+
+  const saveShippingDefaults = async () => {
+    const w = parseFloat(weightKg.replace(',', '.'));
+    const l = parseInt(lengthCm, 10);
+    const wd = parseInt(widthCm, 10);
+    const h = parseInt(heightCm, 10);
+    if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(l) || l <= 0 || !Number.isFinite(wd) || wd <= 0 || !Number.isFinite(h) || h <= 0) {
+      toast({ title: 'Dimensões inválidas', description: 'Informe peso e medidas maiores que zero.', variant: 'destructive' });
+      return;
+    }
+    await updateConfig({
+      default_weight_kg: w,
+      default_length_cm: l,
+      default_width_cm: wd,
+      default_height_cm: h,
+    });
+  };
+
+  const stockStoreName = stores.find((s) => s.id === config?.stock_store_id)?.name || 'Online';
+  const salesStoreName = stores.find((s) => s.id === (config?.sales_store_id || config?.store_id))?.name || 'TikTok Shop';
 
   if (loading) {
     return (
@@ -250,6 +312,7 @@ export default function TikTokIntegration() {
                   Expira em {new Date(authStatus.access_token_expires_at).toLocaleString('pt-BR')}
                 </Badge>
               )}
+              <Badge variant="outline">Renovação automática antes de vencer</Badge>
             </div>
 
             {authWarning && (
@@ -269,49 +332,161 @@ export default function TikTokIntegration() {
         </Card>
 
         <Card>
-
           <CardHeader>
             <CardTitle>Configuração</CardTitle>
-            <CardDescription>Defina de qual loja o estoque será enviado e o comportamento da sincronização.</CardDescription>
+            <CardDescription>
+              Defina de qual loja sai o estoque para o TikTok, em qual loja as vendas entram no sistema e os padrões de envio.
+            </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="space-y-5">
             <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label>Loja vinculada aos pedidos</Label>
-                <Select
-                  value={config?.store_id || ''}
-                  onValueChange={(value) => updateConfig({ store_id: value })}
-                >
-                  <SelectTrigger><SelectValue placeholder="Selecione a loja" /></SelectTrigger>
-                  <SelectContent>
-                    {stores.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label>Loja de estoque</Label>
+                  <Select
+                    value={config?.stock_store_id || ''}
+                    onValueChange={(value) => updateConfig({ stock_store_id: value })}
+                  >
+                    <SelectTrigger><SelectValue placeholder="Selecione a loja de estoque" /></SelectTrigger>
+                    <SelectContent>
+                      {stores.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    O estoque enviado ao TikTok e a baixa/estorno de pedidos usam esta loja.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Loja das vendas</Label>
+                  <Select
+                    value={config?.sales_store_id || config?.store_id || ''}
+                    onValueChange={(value) => updateConfig({ sales_store_id: value, store_id: value })}
+                  >
+                    <SelectTrigger><SelectValue placeholder="Selecione a loja das vendas" /></SelectTrigger>
+                    <SelectContent>
+                      {stores.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    Pedidos do TikTok aparecem em Vendas e no Dashboard atribuídos a esta loja.
+                  </p>
+                </div>
               </div>
+
               <div className="space-y-3">
                 <div className="flex items-center justify-between rounded-md border p-3">
-                  <Label htmlFor="active" className="cursor-pointer">Integração ativa</Label>
+                  <div>
+                    <Label htmlFor="active" className="cursor-pointer">Integração ativa</Label>
+                    <p className="text-xs text-muted-foreground">Libera a rotina automática a cada 5 min e o webhook.</p>
+                  </div>
                   <Switch id="active" checked={!!config?.is_active} onCheckedChange={(v) => updateConfig({ is_active: v })} />
                 </div>
                 <div className="flex items-center justify-between rounded-md border p-3">
-                  <Label htmlFor="stock" className="cursor-pointer">Enviar estoque ao TikTok</Label>
+                  <div>
+                    <Label htmlFor="stock" className="cursor-pointer">Enviar estoque ao TikTok</Label>
+                    <p className="text-xs text-muted-foreground">Atualiza SKUs vinculados ao alterar estoque da loja {stockStoreName}.</p>
+                  </div>
                   <Switch id="stock" checked={!!config?.auto_sync_stock} onCheckedChange={(v) => updateConfig({ auto_sync_stock: v })} />
                 </div>
                 <div className="flex items-center justify-between rounded-md border p-3">
-                  <Label htmlFor="orders" className="cursor-pointer">Importar pedidos do TikTok</Label>
+                  <div>
+                    <Label htmlFor="orders" className="cursor-pointer">Importar pedidos do TikTok</Label>
+                    <p className="text-xs text-muted-foreground">Recebe via webhook e rotina a cada 5 min para a loja {salesStoreName}.</p>
+                  </div>
                   <Switch id="orders" checked={!!config?.auto_import_orders} onCheckedChange={(v) => updateConfig({ auto_import_orders: v })} />
                 </div>
               </div>
             </div>
 
+            <div className="rounded-md border p-3 space-y-3">
+              <div className="text-sm font-medium">Padrão de envio para publicar produtos no TikTok</div>
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                <div className="space-y-1">
+                  <Label className="text-xs">Peso (kg)</Label>
+                  <Input value={weightKg} onChange={(e) => setWeightKg(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Comp. (cm)</Label>
+                  <Input value={lengthCm} onChange={(e) => setLengthCm(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Larg. (cm)</Label>
+                  <Input value={widthCm} onChange={(e) => setWidthCm(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Alt. (cm)</Label>
+                  <Input value={heightCm} onChange={(e) => setHeightCm(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Publicação</Label>
+                  <Select
+                    value={config?.default_save_mode || 'LISTING'}
+                    onValueChange={(v) => updateConfig({ default_save_mode: v as 'LISTING' | 'DRAFT' })}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="LISTING">Publicar</SelectItem>
+                      <SelectItem value="DRAFT">Rascunho</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button variant="outline" size="sm" onClick={saveShippingDefaults}>
+                  Salvar padrão
+                </Button>
+              </div>
+            </div>
+
+            <div className="rounded-md border p-3 space-y-2">
+              <Label className="text-xs font-medium">URL do Webhook (cadastrar no TikTok Partner Center → Webhooks → ORDER_STATUS_CHANGE)</Label>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 rounded bg-muted px-3 py-1.5 text-xs font-mono break-all">{webhookUrl}</code>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    navigator.clipboard.writeText(webhookUrl);
+                    toast({ title: 'URL copiada' });
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5 mr-1" /> Copiar
+                </Button>
+              </div>
+            </div>
+
+            {summary && (
+              <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+                <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0" />
+                <span>
+                  Resumo dos vínculos: <strong>{summary.total_listings}</strong> anúncios ·{' '}
+                  <strong className="text-emerald-600">{summary.matched_skus} SKUs batem</strong> ·{' '}
+                  <strong className="text-amber-600">{summary.unmatched_skus} sem correspondência</strong> (nunca serão alterados nem zerados).
+                </span>
+              </div>
+            )}
+
+            {pullProgress && (
+              <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {pullProgress}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-2 pt-2">
               <Button
                 disabled={busy !== null}
                 onClick={() =>
-                  run('pull-products', () => tiktokService.pullProducts(), (r: { processed: number; matched: number; unmatched: number }) =>
-                    `${r.processed} SKUs lidos · ${r.matched} vinculados · ${r.unmatched} sem correspondência`,
+                  run(
+                    'pull-products',
+                    () =>
+                      tiktokService.pullProducts(({ pages, listings, skus }) =>
+                        setPullProgress(`Importando páginas (${pages}) · ${listings} anúncios · ${skus} SKUs lidos...`),
+                      ),
+                    (r: { listings: number; processed: number; matched: number; unmatched: number }) =>
+                      `${r.listings} anúncios · ${r.processed} SKUs · ${r.matched} vinculados · ${r.unmatched} sem correspondência`,
                   )
                 }
               >
@@ -321,11 +496,7 @@ export default function TikTokIntegration() {
               <Button
                 variant="secondary"
                 disabled={busy !== null}
-                onClick={() =>
-                  run('push-stock', () => tiktokService.pushStock(), (r: { processed: number; failed: number; message?: string }) =>
-                    r.message || `${r.processed} SKUs atualizados · ${r.failed} falhas`,
-                  )
-                }
+                onClick={() => setConfirmPushOpen(true)}
               >
                 {busy === 'push-stock' ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Upload className="h-4 w-4 mr-2" />}
                 Enviar estoque
@@ -353,41 +524,18 @@ export default function TikTokIntegration() {
 
         <Tabs defaultValue="products">
           <TabsList>
-            <TabsTrigger value="products">Produtos ({productMappings.length})</TabsTrigger>
+            <TabsTrigger value="products">Vínculos ({productMappings.length})</TabsTrigger>
+            <TabsTrigger value="publish">Publicar no TikTok</TabsTrigger>
             <TabsTrigger value="orders">Pedidos ({orderMappings.length})</TabsTrigger>
-            <TabsTrigger value="logs">Histórico</TabsTrigger>
+            <TabsTrigger value="logs">Histórico ({logs.length})</TabsTrigger>
           </TabsList>
 
           <TabsContent value="products">
-            <Card>
-              <CardContent className="p-0 overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>SKU TikTok</TableHead>
-                      <TableHead>Produto no sistema</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Atualizado</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {productMappings.length === 0 && (
-                      <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground py-8">Nenhum produto importado ainda.</TableCell></TableRow>
-                    )}
-                    {productMappings.map((m) => (
-                      <TableRow key={m.id}>
-                        <TableCell className="font-mono text-xs">{m.seller_sku || m.tiktok_sku_id || m.tiktok_product_id}</TableCell>
-                        <TableCell>{m.products?.name || <span className="text-muted-foreground">Sem correspondência</span>}</TableCell>
-                        <TableCell><Badge variant={statusVariant(m.sync_status)}>{m.sync_status}</Badge></TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {m.last_synced_at ? new Date(m.last_synced_at).toLocaleString('pt-BR') : '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
+            <TikTokMappingsTab mappings={productMappings} summary={summary} onRefresh={loadAll} />
+          </TabsContent>
+
+          <TabsContent value="publish">
+            <TikTokPublishTab config={config} mappings={productMappings} onPublished={loadAll} />
           </TabsContent>
 
           <TabsContent value="orders">
@@ -397,22 +545,26 @@ export default function TikTokIntegration() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Pedido TikTok</TableHead>
+                      <TableHead>Cliente</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Total</TableHead>
-                      <TableHead>Estoque baixado</TableHead>
+                      <TableHead>Estoque Online</TableHead>
                       <TableHead>Importado em</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {orderMappings.length === 0 && (
-                      <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-8">Nenhum pedido importado ainda.</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Nenhum pedido importado ainda.</TableCell></TableRow>
                     )}
                     {orderMappings.map((o) => (
                       <TableRow key={o.id}>
                         <TableCell className="font-mono text-xs">{o.tiktok_order_id}</TableCell>
+                        <TableCell className="text-sm">{o.buyer_name || '—'}</TableCell>
                         <TableCell><Badge variant="secondary">{o.local_status || o.tiktok_status}</Badge></TableCell>
                         <TableCell>{o.total != null ? o.total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—'}</TableCell>
-                        <TableCell>{o.stock_deducted ? 'Sim' : 'Não'}</TableCell>
+                        <TableCell className="text-xs">
+                          {o.stock_restored ? 'Devolvido' : o.stock_deducted ? 'Baixado' : 'Pendente'}
+                        </TableCell>
                         <TableCell className="text-xs text-muted-foreground">{new Date(o.created_at).toLocaleString('pt-BR')}</TableCell>
                       </TableRow>
                     ))}
@@ -443,7 +595,9 @@ export default function TikTokIntegration() {
                     {logs.map((l) => (
                       <TableRow key={l.id}>
                         <TableCell>{l.sync_type}</TableCell>
-                        <TableCell>{l.direction === 'inbound' ? 'TikTok → Sistema' : 'Sistema → TikTok'}</TableCell>
+                        <TableCell>
+                          {l.direction === 'inbound' ? 'TikTok → Sistema' : l.direction === 'outbound' ? 'Sistema → TikTok' : '—'}
+                        </TableCell>
                         <TableCell><Badge variant={statusVariant(l.status)}>{l.status}</Badge></TableCell>
                         <TableCell>{l.items_processed} / {l.items_failed} falhas</TableCell>
                         <TableCell className="max-w-md truncate text-xs">{l.message || '—'}</TableCell>
@@ -457,6 +611,39 @@ export default function TikTokIntegration() {
           </TabsContent>
         </Tabs>
       </div>
+
+      <AlertDialog open={confirmPushOpen} onOpenChange={setConfirmPushOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmar envio de estoque ao TikTok Shop</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm">
+                <p>
+                  Origem do estoque: <strong>{stockStoreName}</strong>.
+                </p>
+                <ul className="list-disc pl-5 space-y-1">
+                  <li>Anúncios encontrados no TikTok: <strong>{summary?.total_listings ?? 0}</strong></li>
+                  <li>SKUs vinculados que serão atualizados: <strong>{summary?.matched_skus ?? 0}</strong></li>
+                  <li>SKUs sem correspondência (intocados, não serão zerados): <strong>{summary?.unmatched_skus ?? 0}</strong></li>
+                </ul>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmPushOpen(false);
+                run('push-stock', () => tiktokService.pushStock(), (r: { processed: number; failed: number; message?: string }) =>
+                  r.message || `${r.processed} SKUs atualizados · ${r.failed} falhas`,
+                );
+              }}
+            >
+              Enviar estoque agora
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AdminLayout>
   );
 }

@@ -1,125 +1,35 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { deductStockForOrder } from "../_shared/stockUtils.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { authenticateCronRequest } from "../_shared/cron-auth.ts";
+import {
+  corsHeaders,
+  jsonResponse,
+  serviceClient,
+  getAppCredentials,
+  getConfig,
+  getAuthRow,
+  authRequest,
+  saveTokens,
+  refreshSellerToken,
+  loadTikTokContext,
+  tiktokRequest,
+  tiktokUploadImage,
+  getDefaultWarehouseId,
+  getStoreStockMap,
+  pushStockForMappings,
+  upsertTikTokOrder,
+  logSync,
+  safeEqual,
+  DEFAULT_ONLINE_STORE_ID,
+  DEFAULT_TIKTOK_STORE_ID,
+  type TikTokContext,
+} from "../_shared/tiktokClient.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-};
-
-const TIKTOK_BASE = "https://open-api.tiktokglobalshop.com";
-const TIKTOK_AUTH_BASE = "https://auth.tiktok-shops.com";
-
-const APP_KEY = Deno.env.get("TIKTOK_APP_KEY") ?? "";
-const APP_SECRET = Deno.env.get("TIKTOK_APP_SECRET") ?? "";
-const SHOP_ID = Deno.env.get("TIKTOK_SHOP_ID") ?? "";
-
-// Runtime credentials (DB first, env as fallback) — set by loadCredentials()
-let ACCESS_TOKEN = Deno.env.get("TIKTOK_ACCESS_TOKEN") ?? "";
-let SHOP_CIPHER = Deno.env.get("TIKTOK_SHOP_CIPHER") ?? "";
-
-
-function json(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
-function serviceClient() {
-  return createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-    { auth: { persistSession: false } },
-  );
-}
-
-/** TikTok Shop Partner API signature (HMAC-SHA256 hex). */
-async function signRequest(path: string, query: Record<string, string>, body: string) {
-  const keys = Object.keys(query)
-    .filter((k) => k !== "sign" && k !== "access_token")
-    .sort();
-  let base = path;
-  for (const k of keys) base += k + query[k];
-  base = APP_SECRET + base + (body || "") + APP_SECRET;
-
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(APP_SECRET),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(base));
-  return Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-async function tiktokRequest(
-  method: "GET" | "POST" | "PUT",
-  path: string,
-  opts: { query?: Record<string, string>; body?: unknown; withCipher?: boolean } = {},
-) {
-  const query: Record<string, string> = {
-    app_key: APP_KEY,
-    timestamp: String(Math.floor(Date.now() / 1000)),
-    ...(opts.withCipher === false ? {} : { shop_cipher: SHOP_CIPHER }),
-    ...(opts.query || {}),
-  };
-  const bodyStr = opts.body !== undefined ? JSON.stringify(opts.body) : "";
-  query.sign = await signRequest(path, query, bodyStr);
-
-  const url = `${TIKTOK_BASE}${path}?${new URLSearchParams(query).toString()}`;
-  const res = await fetch(url, {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      "x-tts-access-token": ACCESS_TOKEN,
-    },
-    body: bodyStr || undefined,
-  });
-
-  const text = await res.text();
-  let payload: any = {};
-  try {
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    payload = { raw: text };
-  }
-
-  if (!res.ok || (payload.code !== undefined && payload.code !== 0)) {
-    throw new Error(payload.message || `TikTok API ${res.status}: ${text.slice(0, 300)}`);
-  }
-  return payload.data ?? payload;
-}
-
-async function logSync(
-  supabase: any,
-  sync_type: string,
-  direction: string,
-  status: string,
-  items_processed: number,
-  items_failed: number,
-  message?: string,
-  details?: unknown,
-) {
-  await supabase.from("tiktok_sync_logs").insert({
-    sync_type,
-    direction,
-    status,
-    items_processed,
-    items_failed,
-    message: message ?? null,
-    details: details ?? null,
-  });
-}
+/* ---------------------- AUTH HELPERS ---------------------- */
 
 async function requireAdmin(req: Request) {
   const authHeader = req.headers.get("Authorization") || "";
-  const token = authHeader.replace("Bearer ", "").trim();
+  const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   if (!token) return { ok: false as const, error: "Não autenticado" };
 
   const anon = createClient(
@@ -127,111 +37,38 @@ async function requireAdmin(req: Request) {
     Deno.env.get("SUPABASE_ANON_KEY")!,
     { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } },
   );
-  const { data: userData, error } = await anon.auth.getUser();
-  if (error || !userData?.user) return { ok: false as const, error: "Não autenticado" };
+
+  let userId: string | null = null;
+  const { data: userData } = await anon.auth.getUser(token);
+  if (userData?.user?.id) {
+    userId = userData.user.id;
+  } else if (typeof (anon.auth as any).getClaims === "function") {
+    const { data: claimsData } = await (anon.auth as any).getClaims(token);
+    if (claimsData?.claims?.sub) userId = String(claimsData.claims.sub);
+  }
+  if (!userId) return { ok: false as const, error: "Não autenticado" };
 
   const admin = serviceClient();
-  const { data: allowed } = await admin.rpc("is_admin_or_manager", { _user_id: userData.user.id });
+  const { data: allowed } = await admin.rpc("is_admin_or_manager", { _user_id: userId });
   if (!allowed) return { ok: false as const, error: "Sem permissão" };
 
-  return { ok: true as const, userId: userData.user.id };
+  return { ok: true as const, userId };
 }
 
-async function getConfig(supabase: any) {
-  const { data } = await supabase.from("tiktok_integration").select("*").limit(1).maybeSingle();
-  if (data) return data;
-  const { data: created } = await supabase
-    .from("tiktok_integration")
-    .insert({ shop_id: SHOP_ID || null })
-    .select()
-    .single();
-  return created;
-}
-
-/* ---------------------- AUTHORIZATION ---------------------- */
-
-async function getAuthRow(supabase: any) {
+async function verifyTriggerToken(supabase: any, req: Request): Promise<boolean> {
+  const provided = (req.headers.get("x-tiktok-trigger-token") || "").trim();
+  if (!provided) return false;
   const { data } = await supabase
-    .from("tiktok_auth")
-    .select("*")
-    .order("updated_at", { ascending: false })
-    .limit(1)
+    .from("tiktok_internal_secrets")
+    .select("trigger_token")
+    .eq("id", 1)
     .maybeSingle();
-  return data;
+  if (!data?.trigger_token) return false;
+  return safeEqual(provided, String(data.trigger_token));
 }
 
-/** Loads access token / shop cipher from DB (falls back to env secrets). */
-async function loadCredentials(supabase: any) {
-  const authRow = await getAuthRow(supabase);
-  if (authRow?.access_token) ACCESS_TOKEN = authRow.access_token;
+/* ---------------------- AUTHORIZATION ACTIONS ---------------------- */
 
-  const config = await getConfig(supabase);
-  if (config?.shop_cipher) SHOP_CIPHER = config.shop_cipher;
-
-  // Auto-refresh when the token is about to expire
-  if (
-    authRow?.refresh_token &&
-    authRow.access_token_expires_at &&
-    new Date(authRow.access_token_expires_at).getTime() - Date.now() < 10 * 60 * 1000
-  ) {
-    try {
-      await refreshToken(supabase);
-    } catch (e) {
-      console.error("TikTok token refresh failed:", e);
-    }
-  }
-  return { authRow, config };
-}
-
-async function authRequest(path: string, params: Record<string, string>) {
-  const url = `${TIKTOK_AUTH_BASE}${path}?${new URLSearchParams(params).toString()}`;
-  const res = await fetch(url, { headers: { "Content-Type": "application/json" } });
-  const text = await res.text();
-  let payload: any = {};
-  try {
-    payload = text ? JSON.parse(text) : {};
-  } catch {
-    payload = { raw: text };
-  }
-  if (!res.ok || (payload.code !== undefined && payload.code !== 0)) {
-    throw new Error(payload.message || `TikTok Auth ${res.status}: ${text.slice(0, 300)}`);
-  }
-  return payload.data ?? payload;
-}
-
-async function saveTokens(supabase: any, data: any) {
-  const now = Date.now();
-  const row = {
-    access_token: data.access_token,
-    refresh_token: data.refresh_token ?? null,
-    access_token_expires_at: data.access_token_expire_in
-      ? new Date(Number(data.access_token_expire_in) * 1000).toISOString()
-      : null,
-    refresh_token_expires_at: data.refresh_token_expire_in
-      ? new Date(Number(data.refresh_token_expire_in) * 1000).toISOString()
-      : null,
-    seller_name: data.seller_name ?? null,
-    open_id: data.open_id ?? null,
-    updated_at: new Date(now).toISOString(),
-  };
-  const existing = await getAuthRow(supabase);
-  if (existing) {
-    await supabase.from("tiktok_auth").update(row).eq("id", existing.id);
-  } else {
-    await supabase.from("tiktok_auth").insert(row);
-  }
-  ACCESS_TOKEN = data.access_token;
-  return { ...row, created_at: existing?.created_at || new Date(now).toISOString() };
-}
-
-async function clearAuth(supabase: any) {
-  await supabase.from("tiktok_auth").delete().not("id", "is", null);
-  ACCESS_TOKEN = "";
-  SHOP_CIPHER = "";
-  return { cleared: true };
-}
-
-/** Builds the seller authorization URL (Partner Center service link). */
 function authUrl(serviceId: string, state = "fiodegala") {
   const sid = (serviceId || Deno.env.get("TIKTOK_SERVICE_ID") || "").trim();
   if (!sid) {
@@ -245,107 +82,12 @@ function authUrl(serviceId: string, state = "fiodegala") {
   };
 }
 
-/** Exchanges the authorization code shown in the TikTok Partner Center for tokens. */
-async function authorize(supabase: any, authCode: string) {
-  const code = (authCode || "").trim();
-  if (!code) throw new Error("Informe o código de autorização.");
-  if (/^\d+$/.test(code)) {
-    throw new Error(
-      "Esse valor é o ID da autorização, não o auth code. Gere o link de autorização, autorize a loja e copie o parâmetro 'code' da URL de retorno.",
-    );
-  }
-  let data: any;
-  try {
-    data = await authRequest("/api/v2/token/get", {
-      app_key: APP_KEY,
-      app_secret: APP_SECRET,
-      auth_code: code,
-      grant_type: "authorized_code",
-    });
-  } catch (e) {
-    const msg = String((e as Error).message || e);
-    if (/invalid auth code/i.test(msg)) {
-      throw new Error(
-        "Auth code inválido ou expirado (ele vale poucos minutos e só pode ser usado uma vez). Gere o link de autorização novamente e cole o 'code' da URL de retorno.",
-      );
-    }
-    throw e;
-  }
-
-  // Remove any previous token so the new one is guaranteed to carry current scopes.
-  await clearAuth(supabase);
-  const saved = await saveTokens(supabase, data);
-
-  // Discover shop cipher / id for this seller
-  let shops: any[] = [];
-  let shopError: string | null = null;
-  try {
-    shops = await fetchAuthorizedShops();
-  } catch (e) {
-    shopError = String((e as Error).message || e);
-    console.error("Falha ao buscar lojas autorizadas:", e);
-  }
-
-  if (shops.length) {
-    const shop = shops[0];
-    SHOP_CIPHER = shop.cipher || SHOP_CIPHER;
-    const config = await getConfig(supabase);
-    await supabase
-      .from("tiktok_integration")
-      .update({ shop_cipher: shop.cipher ?? null, shop_id: shop.id ?? config.shop_id, shop_name: shop.name ?? config.shop_name })
-      .eq("id", config.id);
-  }
-
-  await logSync(supabase, "authorize", "inbound", "success", shops.length, 0, "Autorização concluída");
-
-  return {
-    authorized: true,
-    seller_name: saved.seller_name,
-    access_token_expires_at: saved.access_token_expires_at,
-    shop_cipher_configured: !!(SHOP_CIPHER || shops[0]?.cipher),
-    shop_fetch_warning: shopError,
-    shops: shops.map((s) => ({ id: s.id, name: s.name, region: s.region })),
-  };
+async function clearAuth(supabase: any) {
+  await supabase.from("tiktok_auth").delete().not("id", "is", null);
+  return { cleared: true };
 }
 
-async function refreshToken(supabase: any) {
-  const existing = await getAuthRow(supabase);
-  if (!existing?.refresh_token) throw new Error("Sem refresh token. Refaça a autorização.");
-  const data = await authRequest("/api/v2/token/refresh", {
-    app_key: APP_KEY,
-    app_secret: APP_SECRET,
-    refresh_token: existing.refresh_token,
-    grant_type: "refresh_token",
-  });
-  const saved = await saveTokens(supabase, data);
-  return { refreshed: true, access_token_expires_at: saved.access_token_expires_at };
-}
-
-async function authStatus(supabase: any) {
-  const authRow = await getAuthRow(supabase);
-  const config = await getConfig(supabase);
-  return {
-    has_app_credentials: !!(APP_KEY && APP_SECRET),
-    has_token: !!(authRow?.access_token || ACCESS_TOKEN),
-    seller_name: authRow?.seller_name ?? null,
-    access_token_expires_at: authRow?.access_token_expires_at ?? null,
-    refresh_token_expires_at: authRow?.refresh_token_expires_at ?? null,
-    token_created_at: authRow?.created_at ?? null,
-    shop_cipher_configured: !!(config?.shop_cipher || SHOP_CIPHER),
-    shop_name: config?.shop_name ?? null,
-    shop_id: config?.shop_id ?? null,
-  };
-}
-
-/* ------------------------- ACTIONS ------------------------- */
-
-/**
- * Fetches the shops authorized for this seller. TikTok exposes the same data on
- * different endpoints depending on the app's granted API scopes, so we try each
- * one before reporting a scope problem.
- */
-async function fetchAuthorizedShops(): Promise<any[]> {
-  // TikTok exposes shop listing on several endpoints depending on version/scope.
+async function fetchAuthorizedShops(ctx: TikTokContext, supabase: any): Promise<any[]> {
   const paths = [
     "/authorization/202309/shops",
     "/shop/202309/shops",
@@ -356,7 +98,7 @@ async function fetchAuthorizedShops(): Promise<any[]> {
   let lastError: unknown = null;
   for (const path of paths) {
     try {
-      const data = await tiktokRequest("GET", path, { withCipher: false });
+      const data = await tiktokRequest(ctx, "GET", path, { withCipher: false, supabase });
       const shops = data?.shops || data?.shop_list || data?.shop_info_list || [];
       if (Array.isArray(shops) && shops.length) return shops;
     } catch (e) {
@@ -366,409 +108,956 @@ async function fetchAuthorizedShops(): Promise<any[]> {
   const msg = String((lastError as Error)?.message || lastError || "");
   if (/access denied|scope|not authorized to access|not contain the required access scope/i.test(msg)) {
     throw new Error(
-      "O access token atual não tem permissão para este endpoint. Isso acontece quando o token foi gerado ANTES de os escopos serem habilitados no TikTok Partner Center. Clique em 'Limpar autorização' e refaça a autorização com um novo auth code — o novo token já virá com todos os escopos atuais.",
+      "O access token atual não tem permissão para este endpoint. Limpe a autorização e autorize novamente com um novo auth code.",
     );
   }
   throw (lastError as Error) ?? new Error("Não foi possível listar as lojas autorizadas.");
 }
 
-async function testConnection(supabase: any) {
-  const shops = await fetchAuthorizedShops();
+async function authorize(supabase: any, authCode: string) {
+  const { appKey, appSecret } = getAppCredentials();
+  const code = (authCode || "").trim();
+  if (!code) throw new Error("Informe o código de autorização.");
+  if (/^\d+$/.test(code)) {
+    throw new Error(
+      "Esse valor é o ID da autorização, não o auth code. Gere o link de autorização, autorize a loja e copie o parâmetro 'code' da URL de retorno.",
+    );
+  }
+  let data: any;
+  try {
+    data = await authRequest("/api/v2/token/get", {
+      app_key: appKey,
+      app_secret: appSecret,
+      auth_code: code,
+      grant_type: "authorized_code",
+    });
+  } catch (e) {
+    const msg = String((e as Error).message || e);
+    if (/invalid auth code/i.test(msg)) {
+      throw new Error(
+        "Auth code inválido ou expirado. Gere o link de autorização novamente e cole o 'code' da URL de retorno.",
+      );
+    }
+    throw e;
+  }
+
+  await clearAuth(supabase);
+  const saved = await saveTokens(supabase, data);
+  const ctx = await loadTikTokContext(supabase);
+
+  let shops: any[] = [];
+  let shopError: string | null = null;
+  try {
+    shops = await fetchAuthorizedShops(ctx, supabase);
+  } catch (e) {
+    shopError = String((e as Error).message || e);
+  }
+
   if (shops.length) {
     const shop = shops[0];
-    SHOP_CIPHER = shop.cipher || SHOP_CIPHER;
     const config = await getConfig(supabase);
     await supabase
       .from("tiktok_integration")
-      .update({ shop_cipher: shop.cipher ?? config.shop_cipher, shop_id: shop.id ?? config.shop_id, shop_name: shop.name ?? config.shop_name })
+      .update({
+        shop_cipher: shop.cipher ?? config.shop_cipher,
+        shop_id: shop.id ?? config.shop_id,
+        shop_name: shop.name ?? config.shop_name,
+      })
       .eq("id", config.id);
   }
+
+  await logSync(supabase, "authorize", "inbound", "success", shops.length, 0, "Autorização concluída");
+  return {
+    authorized: true,
+    seller_name: saved.seller_name,
+    access_token_expires_at: saved.access_token_expires_at,
+    shop_cipher_configured: !!(ctx.shopCipher || shops[0]?.cipher),
+    shop_fetch_warning: shopError,
+    shops: shops.map((s) => ({ id: s.id, name: s.name, region: s.region })),
+  };
+}
+
+async function authStatus(supabase: any) {
+  const { appKey, appSecret } = getAppCredentials();
+  const authRow = await getAuthRow(supabase);
+  const config = await getConfig(supabase);
+  const envToken = (Deno.env.get("TIKTOK_ACCESS_TOKEN") || "").trim();
+  const envCipher = (Deno.env.get("TIKTOK_SHOP_CIPHER") || "").trim();
+  return {
+    has_app_credentials: !!(appKey && appSecret),
+    has_token: !!(authRow?.access_token || envToken),
+    seller_name: authRow?.seller_name ?? null,
+    access_token_expires_at: authRow?.access_token_expires_at ?? null,
+    refresh_token_expires_at: authRow?.refresh_token_expires_at ?? null,
+    token_created_at: authRow?.created_at ?? null,
+    shop_cipher_configured: !!(config?.shop_cipher || envCipher),
+    shop_name: config?.shop_name ?? null,
+    shop_id: config?.shop_id ?? null,
+  };
+}
+
+async function testConnection(supabase: any, ctx: TikTokContext) {
+  const shops = await fetchAuthorizedShops(ctx, supabase);
+  if (shops.length) {
+    const shop = shops[0];
+    ctx.shopCipher = shop.cipher || ctx.shopCipher;
+    await supabase
+      .from("tiktok_integration")
+      .update({
+        shop_cipher: shop.cipher ?? ctx.config.shop_cipher,
+        shop_id: shop.id ?? ctx.config.shop_id,
+        shop_name: shop.name ?? ctx.config.shop_name,
+      })
+      .eq("id", ctx.config.id);
+  }
+  await logSync(
+    supabase,
+    "test-connection",
+    "inbound",
+    "success",
+    shops.length,
+    0,
+    `Conectado a: ${shops.map((s) => s.name).join(", ") || "TikTok Shop"}`,
+  );
   return { connected: true, shops };
 }
 
+/* ---------------------- PASSO 1: PULL PRODUCTS (PAGINATED & BATCHED) ---------------------- */
 
-async function getWarehouseId(): Promise<string | null> {
-  try {
-    const data = await tiktokRequest("GET", "/logistics/202309/warehouses");
-    const list = data?.warehouses || [];
-    const sales = list.find((w: any) => w.type === "SALES_WAREHOUSE") || list[0];
-    return sales?.id ?? null;
-  } catch (_e) {
-    return null;
+async function loadLocalSkuLookup(supabase: any) {
+  const variationByKey = new Map<string, { id: string; product_id: string }>();
+  const productByKey = new Map<string, { id: string }>();
+
+  // Load all variations in chunks of 1000
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("product_variations")
+      .select("id, product_id, sku, barcode")
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    for (const v of rows) {
+      if (v.sku && v.sku.trim()) variationByKey.set(v.sku.trim().toUpperCase(), { id: v.id, product_id: v.product_id });
+      if (v.barcode && v.barcode.trim()) {
+        const bk = v.barcode.trim().toUpperCase();
+        if (!variationByKey.has(bk)) variationByKey.set(bk, { id: v.id, product_id: v.product_id });
+      }
+    }
+    if (rows.length < 1000) break;
   }
+
+  // Load all products in chunks of 1000
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("products")
+      .select("id, barcode")
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    for (const p of rows) {
+      if (p.barcode && p.barcode.trim()) productByKey.set(p.barcode.trim().toUpperCase(), { id: p.id });
+    }
+    if (rows.length < 1000) break;
+  }
+
+  // Load existing manual mappings so re-imports never erase manual links
+  const existingManual = new Map<string, { product_id: string; variation_id: string | null }>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("tiktok_product_mappings")
+      .select("tiktok_product_id, tiktok_sku_id, product_id, variation_id")
+      .not("product_id", "is", null)
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    for (const m of rows) {
+      existingManual.set(`${m.tiktok_product_id}:${m.tiktok_sku_id || ""}`, {
+        product_id: m.product_id,
+        variation_id: m.variation_id || null,
+      });
+    }
+    if (rows.length < 1000) break;
+  }
+
+  return { variationByKey, productByKey, existingManual };
 }
 
-/** Pull the TikTok catalog and map it against local products by SKU/barcode. */
-async function pullProducts(supabase: any) {
-  let pageToken = "";
+async function computeMappingSummary(supabase: any) {
+  const listingIds = new Set<string>();
+  let totalSkus = 0;
+  let matchedSkus = 0;
+  let unmatchedSkus = 0;
+
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("tiktok_product_mappings")
+      .select("tiktok_product_id, product_id")
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    for (const r of rows) {
+      listingIds.add(String(r.tiktok_product_id));
+      totalSkus++;
+      if (r.product_id) matchedSkus++;
+      else unmatchedSkus++;
+    }
+    if (rows.length < 1000) break;
+  }
+
+  const { count: pendingQueue } = await supabase
+    .from("tiktok_stock_sync_queue")
+    .select("id", { count: "exact", head: true })
+    .is("processed_at", null);
+
+  return {
+    total_listings: listingIds.size,
+    total_skus: totalSkus,
+    matched_skus: matchedSkus,
+    unmatched_skus: unmatchedSkus,
+    pending_queue_count: pendingQueue || 0,
+  };
+}
+
+/** Pulls TikTok catalog via API 202309 in fast paginated batches with in-memory SKU matching. */
+async function pullProducts(
+  supabase: any,
+  ctx: TikTokContext,
+  opts: { page_token?: string; max_pages?: number } = {},
+) {
+  const maxPages = Math.min(Math.max(Number(opts.max_pages) || 5, 1), 15);
+  const { variationByKey, productByKey, existingManual } = await loadLocalSkuLookup(supabase);
+
+  let pageToken = (opts.page_token || "").trim();
+  let pagesFetched = 0;
+  let listingsInBatch = 0;
   let processed = 0;
   let matched = 0;
-  const unmatched: { tiktok_product_id: string; title: string; seller_sku: string | null }[] = [];
+  const unmatchedSample: { tiktok_product_id: string; title: string; seller_sku: string | null }[] = [];
+  const seenTokens = new Set<string>();
+  const nowIso = new Date().toISOString();
 
-  do {
+  while (pagesFetched < maxPages) {
+    if (pageToken) {
+      if (seenTokens.has(pageToken)) break;
+      seenTokens.add(pageToken);
+    }
+
     const query: Record<string, string> = { page_size: "50" };
     if (pageToken) query.page_token = pageToken;
 
-    const data = await tiktokRequest("POST", "/product/202309/products/search", {
+    const data = await tiktokRequest(ctx, "POST", "/product/202309/products/search", {
       query,
       body: { status: "ALL" },
+      supabase,
     });
 
-    const products = data?.products || [];
+    pagesFetched++;
+    const products = Array.isArray(data?.products) ? data.products : [];
+    listingsInBatch += products.length;
+
+    const batchRows: Record<string, unknown>[] = [];
+
     for (const p of products) {
-      const skus = p.skus?.length ? p.skus : [{ id: null, seller_sku: null, price: null }];
+      const tiktokProductId = String(p.id);
+      const skus = Array.isArray(p.skus) && p.skus.length > 0 ? p.skus : [{ id: "", seller_sku: null, price: null, inventory: [] }];
+
       for (const sku of skus) {
         processed++;
+        const tiktokSkuId = sku.id ? String(sku.id) : "";
         const sellerSku = (sku.seller_sku || "").trim() || null;
+        const lookupKey = sellerSku ? sellerSku.toUpperCase() : "";
 
         let productId: string | null = null;
         let variationId: string | null = null;
 
-        if (sellerSku) {
-          const { data: variation } = await supabase
-            .from("product_variations")
-            .select("id, product_id")
-            .or(`sku.ilike.${sellerSku},barcode.ilike.${sellerSku}`)
-            .limit(1)
-            .maybeSingle();
-
-          if (variation) {
-            variationId = variation.id;
-            productId = variation.product_id;
+        if (lookupKey) {
+          const vMatch = variationByKey.get(lookupKey);
+          if (vMatch) {
+            productId = vMatch.product_id;
+            variationId = vMatch.id;
           } else {
-            const { data: prod } = await supabase
-              .from("products")
-              .select("id")
-              .or(`sku.ilike.${sellerSku},barcode.ilike.${sellerSku}`)
-              .limit(1)
-              .maybeSingle();
-            if (prod) productId = prod.id;
+            const pMatch = productByKey.get(lookupKey);
+            if (pMatch) productId = pMatch.id;
           }
         }
 
-        if (productId) matched++;
-        else unmatched.push({ tiktok_product_id: String(p.id), title: p.title, seller_sku: sellerSku });
+        // Preserve existing manual link if SKU didn't match automatically
+        if (!productId) {
+          const prev = existingManual.get(`${tiktokProductId}:${tiktokSkuId}`);
+          if (prev) {
+            productId = prev.product_id;
+            variationId = prev.variation_id;
+          }
+        }
 
-        await supabase
-          .from("tiktok_product_mappings")
-          .upsert(
-            {
-              tiktok_product_id: String(p.id),
-              tiktok_sku_id: sku.id ? String(sku.id) : null,
-              seller_sku: sellerSku,
-              product_id: productId,
-              variation_id: variationId,
-              sync_status: productId ? "linked" : "unmatched",
-              sync_error: null,
-              last_synced_at: new Date().toISOString(),
-            },
-            { onConflict: "tiktok_product_id,tiktok_sku_id", ignoreDuplicates: false },
-          );
+        if (productId) {
+          matched++;
+        } else if (unmatchedSample.length < 50) {
+          unmatchedSample.push({ tiktok_product_id: tiktokProductId, title: p.title || "", seller_sku: sellerSku });
+        }
+
+        const skuPrice = Number(sku.price?.tax_exclusive_price ?? sku.price?.sale_price ?? sku.price?.original_price ?? 0) || null;
+        const skuStock = Array.isArray(sku.inventory)
+          ? sku.inventory.reduce((s: number, inv: any) => s + Number(inv?.quantity || 0), 0)
+          : null;
+
+        batchRows.push({
+          tiktok_product_id: tiktokProductId,
+          tiktok_sku_id: tiktokSkuId,
+          seller_sku: sellerSku,
+          tiktok_title: p.title || null,
+          tiktok_status: p.status || null,
+          tiktok_price: skuPrice,
+          tiktok_stock: skuStock,
+          product_id: productId,
+          variation_id: variationId,
+          sync_status: productId ? "linked" : "unmatched",
+          sync_error: null,
+          last_synced_at: nowIso,
+        });
       }
     }
 
-    pageToken = data?.next_page_token || "";
-  } while (pageToken);
+    // Deduplicate batchRows by composite key before upsert
+    const deduped = Array.from(
+      new Map(batchRows.map((r) => [`${r.tiktok_product_id}:${r.tiktok_sku_id}`, r])).values(),
+    );
+
+    for (let i = 0; i < deduped.length; i += 100) {
+      const slice = deduped.slice(i, i + 100);
+      const { error: upsertErr } = await supabase
+        .from("tiktok_product_mappings")
+        .upsert(slice, { onConflict: "tiktok_product_id,tiktok_sku_id", ignoreDuplicates: false });
+      if (upsertErr) throw new Error(`Erro ao gravar vínculos de produtos: ${upsertErr.message}`);
+    }
+
+    const nextToken = (data?.next_page_token || "").trim();
+    if (!nextToken || products.length === 0) {
+      pageToken = "";
+      break;
+    }
+    pageToken = nextToken;
+  }
+
+  const done = !pageToken;
+  const summary = done ? await computeMappingSummary(supabase) : null;
+
+  if (done) {
+    await supabase
+      .from("tiktok_integration")
+      .update({ last_sync_at: nowIso })
+      .eq("id", ctx.config.id);
+
+    await logSync(
+      supabase,
+      "pull-products",
+      "inbound",
+      "success",
+      summary!.total_skus,
+      0,
+      `${summary!.total_listings} anúncios importados · ${summary!.matched_skus} SKUs vinculados · ${summary!.unmatched_skus} sem correspondência`,
+      { ...summary, unmatchedSample },
+    );
+  }
+
+  return {
+    done,
+    next_page_token: pageToken || null,
+    pages_fetched: pagesFetched,
+    listings_count: listingsInBatch,
+    processed,
+    matched,
+    unmatched: processed - matched,
+    unmatchedSample,
+    summary,
+  };
+}
+
+/* ---------------------- ITEM 1: PUBLISH PRODUCTS TO TIKTOK ---------------------- */
+
+function stripHtmlToSafeTikTokDesc(name: string, description: string | null): string {
+  const raw = (description || "").trim();
+  if (!raw) return `<p>${name}</p>`;
+  if (/<p>|<ul>|<li>|<br/i.test(raw)) return raw.slice(0, 9500);
+  return `<p>${raw.replace(/\n+/g, "</p><p>")}</p>`.slice(0, 9500);
+}
+
+async function publishSingleProduct(
+  supabase: any,
+  ctx: TikTokContext,
+  productId: string,
+  warehouseId: string | null,
+  overrides: {
+    save_mode?: string;
+    weight_kg?: number;
+    length_cm?: number;
+    width_cm?: number;
+    height_cm?: number;
+  },
+) {
+  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_ONLINE_STORE_ID;
+
+  const { data: product, error: prodErr } = await supabase
+    .from("products")
+    .select("id, name, description, price, image_url, weight_kg, width_cm, height_cm, depth_cm, barcode, metadata")
+    .eq("id", productId)
+    .single();
+  if (prodErr || !product) throw new Error("Produto não encontrado no sistema.");
+
+  const { data: variations } = await supabase
+    .from("product_variations")
+    .select("id, sku, barcode, price, image_url, is_active, sort_order")
+    .eq("product_id", productId)
+    .eq("is_active", true)
+    .order("sort_order", { ascending: true });
+
+  const activeVars = variations || [];
+  const varIds = activeVars.map((v: any) => v.id);
+
+  // Fetch attributes (Cor, Tamanho, etc.) for active variations
+  const attrsByVar = new Map<string, Array<{ attrName: string; value: string }>>();
+  if (varIds.length > 0) {
+    const { data: pvv } = await supabase
+      .from("product_variation_values")
+      .select("variation_id, product_attribute_values(value, product_attributes(name))")
+      .in("variation_id", varIds);
+    for (const row of pvv || []) {
+      const attrName = row.product_attribute_values?.product_attributes?.name || "Opção";
+      const val = row.product_attribute_values?.value || "";
+      if (!val) continue;
+      const arr = attrsByVar.get(row.variation_id) || [];
+      arr.push({ attrName, value: val });
+      attrsByVar.set(row.variation_id, arr);
+    }
+  }
+
+  // Fetch stock from Online store
+  const stockMap = await getStoreStockMap(supabase, stockStoreId, [productId]);
+
+  // Collect unique image URLs (product main + gallery + variation images, max 9)
+  const rawImageUrls: string[] = [];
+  const pushImg = (u?: string | null) => {
+    if (u && typeof u === "string" && u.startsWith("http") && !rawImageUrls.includes(u)) {
+      rawImageUrls.push(u);
+    }
+  };
+  pushImg(product.image_url);
+  const metaImages = Array.isArray(product.metadata?.images)
+    ? product.metadata.images
+    : Array.isArray(product.metadata?.gallery)
+      ? product.metadata.gallery
+      : [];
+  for (const img of metaImages) pushImg(typeof img === "string" ? img : img?.url);
+  for (const v of activeVars) pushImg(v.image_url);
+
+  if (rawImageUrls.length === 0) {
+    throw new Error(`Produto "${product.name}" não possui imagem cadastrada.`);
+  }
+
+  // Upload main images (up to 9) and cache URL -> TikTok URI
+  const uploadedMainCache = new Map<string, string>();
+  const mainImages: Array<{ uri: string }> = [];
+  for (const imgUrl of rawImageUrls.slice(0, 9)) {
+    const up = await tiktokUploadImage(ctx, imgUrl, "MAIN_IMAGE");
+    uploadedMainCache.set(imgUrl, up.uri);
+    mainImages.push({ uri: up.uri });
+  }
+
+  // Upload variant color images (ATTRIBUTE_IMAGE) for variations with distinct images
+  const uploadedAttrCache = new Map<string, string>();
+  for (const v of activeVars) {
+    if (v.image_url && !uploadedAttrCache.has(v.image_url)) {
+      try {
+        const up = await tiktokUploadImage(ctx, v.image_url, "ATTRIBUTE_IMAGE");
+        uploadedAttrCache.set(v.image_url, up.uri);
+      } catch {
+        const fallback = uploadedMainCache.get(v.image_url);
+        if (fallback) uploadedAttrCache.set(v.image_url, fallback);
+      }
+    }
+  }
+
+  // Recommend leaf category via TikTok API 202309
+  const safeDesc = stripHtmlToSafeTikTokDesc(product.name, product.description);
+  const rec = await tiktokRequest(ctx, "POST", "/product/202309/categories/recommend", {
+    body: {
+      product_title: String(product.name).slice(0, 255),
+      description: safeDesc,
+      images: mainImages.slice(0, 1),
+    },
+    supabase,
+  });
+
+  const categories = Array.isArray(rec?.categories) ? rec.categories : [];
+  const availableLeaf =
+    categories.find((c: any) => c.is_leaf && Array.isArray(c.permission_statuses) && c.permission_statuses.includes("AVAILABLE")) ||
+    categories.find((c: any) => c.is_leaf) ||
+    categories[categories.length - 1];
+  const categoryId = String(rec?.leaf_category_id || availableLeaf?.id || "");
+  if (!categoryId) {
+    throw new Error(`TikTok não retornou categoria recomendada para "${product.name}".`);
+  }
+
+  // Build SKUs with retail price, Online stock, seller_sku, and Cor/Tamanho sales_attributes
+  const skus: Record<string, unknown>[] = [];
+  const localVarBySku = new Map<string, { variation_id: string | null; qty: number }>();
+
+  if (activeVars.length > 0) {
+    for (const v of activeVars) {
+      const sellerSku = (v.sku || v.barcode || `${product.id.slice(0, 6)}-${v.id.slice(0, 6)}`).trim();
+      const retailPrice = Number(v.price ?? product.price ?? 0);
+      if (retailPrice <= 0) throw new Error(`Variação ${sellerSku} sem preço de varejo válido.`);
+      const onlineQty = stockMap.get(`${productId}:${v.id}`) ?? 0;
+      localVarBySku.set(sellerSku.toUpperCase(), { variation_id: v.id, qty: onlineQty });
+
+      const rawAttrs = attrsByVar.get(v.id) || [];
+      const salesAttributes: Record<string, unknown>[] = [];
+      const colorImgUri = v.image_url ? uploadedAttrCache.get(v.image_url) : undefined;
+
+      if (rawAttrs.length > 0) {
+        for (const a of rawAttrs) {
+          const isColor = /cor|color/i.test(a.attrName);
+          salesAttributes.push({
+            name: a.attrName,
+            value_name: a.value,
+            ...(isColor && colorImgUri ? { sku_img: { uri: colorImgUri } } : {}),
+          });
+        }
+      } else {
+        salesAttributes.push({
+          name: "Modelo",
+          value_name: sellerSku,
+          ...(colorImgUri ? { sku_img: { uri: colorImgUri } } : {}),
+        });
+      }
+
+      skus.push({
+        seller_sku: sellerSku,
+        price: { amount: retailPrice.toFixed(2), currency: "BRL" },
+        inventory: [warehouseId ? { warehouse_id: warehouseId, quantity: onlineQty } : { quantity: onlineQty }],
+        sales_attributes: salesAttributes,
+      });
+    }
+  } else {
+    const sellerSku = (product.barcode || `FDG-${product.id.slice(0, 8)}`).trim();
+    const retailPrice = Number(product.price ?? 0);
+    if (retailPrice <= 0) throw new Error(`Produto "${product.name}" sem preço de varejo válido.`);
+    const onlineQty = stockMap.get(`${productId}:`) ?? 0;
+    localVarBySku.set(sellerSku.toUpperCase(), { variation_id: null, qty: onlineQty });
+    skus.push({
+      seller_sku: sellerSku,
+      price: { amount: retailPrice.toFixed(2), currency: "BRL" },
+      inventory: [warehouseId ? { warehouse_id: warehouseId, quantity: onlineQty } : { quantity: onlineQty }],
+      sales_attributes: [],
+    });
+  }
+
+  const weightKg = Number(product.weight_kg || overrides.weight_kg || ctx.config?.default_weight_kg || 0.3);
+  const lengthCm = Math.max(1, Math.round(Number(product.depth_cm || overrides.length_cm || ctx.config?.default_length_cm || 25)));
+  const widthCm = Math.max(1, Math.round(Number(product.width_cm || overrides.width_cm || ctx.config?.default_width_cm || 20)));
+  const heightCm = Math.max(1, Math.round(Number(product.height_cm || overrides.height_cm || ctx.config?.default_height_cm || 5)));
+  const saveMode = (overrides.save_mode || ctx.config?.default_save_mode || "LISTING") === "DRAFT" ? "AS_DRAFT" : "LISTING";
+
+  const createPayload = {
+    save_mode: saveMode,
+    title: String(product.name).slice(0, 255),
+    description: safeDesc,
+    category_id: categoryId,
+    main_images: mainImages,
+    skus,
+    package_weight: { value: weightKg.toFixed(2), unit: "KILOGRAM" },
+    package_dimensions: {
+      length: String(lengthCm),
+      width: String(widthCm),
+      height: String(heightCm),
+      unit: "CENTIMETER",
+    },
+  };
+
+  const created = await tiktokRequest(ctx, "POST", "/product/202309/products", {
+    body: createPayload,
+    supabase,
+  });
+
+  const tiktokProductId = String(created?.product_id || "");
+  if (!tiktokProductId) throw new Error("TikTok não retornou o ID do produto criado.");
+
+  const returnedSkus = Array.isArray(created?.skus) ? created.skus : [];
+  const nowIso = new Date().toISOString();
+  const rowsToSave = returnedSkus.map((rSku: any) => {
+    const sellerSku = (rSku.seller_sku || "").trim();
+    const localMatch = localVarBySku.get(sellerSku.toUpperCase());
+    return {
+      tiktok_product_id: tiktokProductId,
+      tiktok_sku_id: rSku.id ? String(rSku.id) : "",
+      seller_sku: sellerSku || null,
+      tiktok_title: product.name,
+      tiktok_status: saveMode === "AS_DRAFT" ? "DRAFT" : "PENDING",
+      tiktok_price: Number(product.price || 0) || null,
+      tiktok_stock: localMatch?.qty ?? 0,
+      last_pushed_stock: localMatch?.qty ?? 0,
+      product_id: productId,
+      variation_id: localMatch?.variation_id ?? null,
+      sync_status: "linked",
+      sync_error: null,
+      last_synced_at: nowIso,
+    };
+  });
+
+  if (rowsToSave.length > 0) {
+    const { error: mapErr } = await supabase
+      .from("tiktok_product_mappings")
+      .upsert(rowsToSave, { onConflict: "tiktok_product_id,tiktok_sku_id", ignoreDuplicates: false });
+    if (mapErr) throw new Error(`Produto criado no TikTok (${tiktokProductId}), mas falhou ao salvar vínculo: ${mapErr.message}`);
+  }
+
+  return {
+    product_id: productId,
+    product_name: product.name,
+    tiktok_product_id: tiktokProductId,
+    category_id: categoryId,
+    skus_created: rowsToSave.length,
+  };
+}
+
+async function publishProducts(
+  supabase: any,
+  ctx: TikTokContext,
+  productIds: string[],
+  overrides: {
+    save_mode?: string;
+    weight_kg?: number;
+    length_cm?: number;
+    width_cm?: number;
+    height_cm?: number;
+  },
+) {
+  const ids = Array.from(new Set((productIds || []).filter(Boolean)));
+  if (ids.length === 0) throw new Error("Selecione ao menos um produto para publicar.");
+
+  const warehouseId = await getDefaultWarehouseId(ctx, supabase);
+  const published: any[] = [];
+  const failed: Array<{ product_id: string; error: string }> = [];
+
+  for (const pid of ids) {
+    try {
+      const res = await publishSingleProduct(supabase, ctx, pid, warehouseId, overrides);
+      published.push(res);
+    } catch (err) {
+      failed.push({ product_id: pid, error: String((err as Error)?.message || err) });
+    }
+  }
+
+  const status = failed.length === 0 ? "success" : published.length > 0 ? "partial" : "error";
+  await logSync(
+    supabase,
+    "publish-products",
+    "outbound",
+    status,
+    published.length,
+    failed.length,
+    `${published.length} produto(s) publicado(s) no TikTok${failed.length ? `, ${failed.length} falha(s)` : ""}`,
+    { published, failed },
+  );
+
+  return { published, failed };
+}
+
+/* ---------------------- ITEM 2: STOCK SYNC ---------------------- */
+
+async function loadAllLinkedMappings(supabase: any) {
+  const all: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("tiktok_product_mappings")
+      .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id, last_pushed_stock")
+      .not("product_id", "is", null)
+      .neq("tiktok_sku_id", "")
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    all.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return all;
+}
+
+async function pushStock(supabase: any, ctx: TikTokContext, onlyChanged = false) {
+  const mappings = await loadAllLinkedMappings(supabase);
+  if (mappings.length === 0) {
+    const msg = "Nenhum SKU vinculado. Importe ou publique produtos primeiro.";
+    await logSync(supabase, "push-stock", "outbound", "success", 0, 0, msg);
+    return { processed: 0, failed: 0, skipped: 0, message: msg };
+  }
+
+  const res = await pushStockForMappings(supabase, ctx, mappings, {
+    onlyChanged,
+    logType: onlyChanged ? "stock-reconcile" : "push-stock",
+  });
 
   await supabase
     .from("tiktok_integration")
     .update({ last_sync_at: new Date().toISOString() })
-    .not("id", "is", null);
+    .eq("id", ctx.config.id);
 
-  await logSync(supabase, "products", "inbound", "success", processed, unmatched.length,
-    `${matched} SKUs vinculados, ${unmatched.length} sem correspondência`, { unmatched: unmatched.slice(0, 100) });
-
-  return { processed, matched, unmatched: unmatched.length, unmatchedSample: unmatched.slice(0, 50) };
+  return res;
 }
 
-/** Push local stock quantities to the mapped TikTok SKUs. */
-async function pushStock(supabase: any) {
-  const warehouseId = await getWarehouseId();
+async function flushStockQueue(supabase: any, ctx: TikTokContext) {
+  if (!ctx.config?.is_active || !ctx.config?.auto_sync_stock) {
+    return { skipped: true, reason: "Envio automático de estoque está desligado", processed: 0, failed: 0 };
+  }
 
+  const { data: queueRows, error } = await supabase
+    .from("tiktok_stock_sync_queue")
+    .select("id, product_id, variation_id, store_id, quantity")
+    .is("processed_at", null)
+    .order("queued_at", { ascending: true })
+    .limit(100);
+  if (error) throw error;
+
+  const pending = queueRows || [];
+  if (pending.length === 0) return { processed: 0, failed: 0, queue_drained: 0 };
+
+  const productIds = Array.from(new Set(pending.map((r: any) => r.product_id)));
   const { data: mappings } = await supabase
     .from("tiktok_product_mappings")
-    .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id")
-    .not("product_id", "is", null)
-    .not("tiktok_sku_id", "is", null);
+    .select("id, tiktok_product_id, tiktok_sku_id, product_id, variation_id, last_pushed_stock")
+    .in("product_id", productIds)
+    .neq("tiktok_sku_id", "");
 
-  const rows = mappings || [];
-  if (rows.length === 0) {
-    return { processed: 0, failed: 0, message: "Nenhum SKU vinculado. Rode a importação de produtos primeiro." };
-  }
+  const pendingKeySet = new Set(pending.map((r: any) => `${r.product_id}:${r.variation_id || ""}`));
+  const targetMappings = (mappings || []).filter((m: any) => pendingKeySet.has(`${m.product_id}:${m.variation_id || ""}`));
 
-  // Aggregate available stock per product/variation
-  const grouped = new Map<string, { skus: any[]; }>();
-  let failed = 0;
-  let processed = 0;
+  const pushRes = await pushStockForMappings(supabase, ctx, targetMappings, {
+    logType: "stock-realtime",
+  });
 
-  for (const m of rows) {
-    let q = supabase
-      .from("store_stock")
-      .select("quantity")
-      .eq("product_id", m.product_id);
-    q = m.variation_id ? q.eq("variation_id", m.variation_id) : q.is("variation_id", null);
-    const { data: stockRows } = await q;
-    const quantity = (stockRows || []).reduce((sum: number, r: any) => sum + (r.quantity || 0), 0);
+  const nowIso = new Date().toISOString();
+  const queueIds = pending.map((r: any) => r.id);
+  await supabase
+    .from("tiktok_stock_sync_queue")
+    .update({
+      processed_at: nowIso,
+      last_error: pushRes.errors.length ? pushRes.errors[0].slice(0, 500) : null,
+    })
+    .in("id", queueIds);
 
-    const entry = grouped.get(m.tiktok_product_id) || { skus: [] };
-    entry.skus.push({
-      id: String(m.tiktok_sku_id),
-      inventory: [warehouseId ? { warehouse_id: warehouseId, quantity } : { quantity }],
-    });
-    grouped.set(m.tiktok_product_id, entry);
-  }
-
-  for (const [tiktokProductId, entry] of grouped.entries()) {
-    try {
-      await tiktokRequest("POST", `/product/202309/products/${tiktokProductId}/inventory/update`, {
-        body: { skus: entry.skus },
-      });
-      processed += entry.skus.length;
-      await supabase
-        .from("tiktok_product_mappings")
-        .update({ sync_status: "synced", sync_error: null, last_synced_at: new Date().toISOString() })
-        .eq("tiktok_product_id", tiktokProductId);
-    } catch (err) {
-      failed += entry.skus.length;
-      await supabase
-        .from("tiktok_product_mappings")
-        .update({ sync_status: "error", sync_error: String(err) })
-        .eq("tiktok_product_id", tiktokProductId);
-    }
-  }
-
-  await logSync(supabase, "stock", "outbound", failed > 0 ? "partial" : "success", processed, failed);
-  return { processed, failed };
+  return { ...pushRes, queue_drained: pending.length };
 }
 
-const STATUS_MAP: Record<string, string> = {
-  UNPAID: "pending",
-  ON_HOLD: "pending",
-  AWAITING_SHIPMENT: "confirmed",
-  PARTIALLY_SHIPPING: "confirmed",
-  AWAITING_COLLECTION: "confirmed",
-  IN_TRANSIT: "shipped",
-  DELIVERED: "delivered",
-  COMPLETED: "delivered",
-  CANCELLED: "cancelled",
-};
+/* ---------------------- ITEM 3: PULL ORDERS ---------------------- */
 
-/** Pull TikTok orders and create matching local orders (deducting stock once). */
-async function pullOrders(supabase: any, sinceHours = 72) {
-  const config = await getConfig(supabase);
-  const createTimeGe = Math.floor(Date.now() / 1000) - sinceHours * 3600;
-
+async function pullOrders(supabase: any, ctx: TikTokContext, sinceHours = 72) {
+  const updateTimeGe = Math.floor(Date.now() / 1000) - sinceHours * 3600;
   let pageToken = "";
   let created = 0;
   let updated = 0;
   let failed = 0;
   let processed = 0;
+  const errors: string[] = [];
 
-  do {
-    const query: Record<string, string> = { page_size: "50", sort_field: "create_time" };
+  for (let page = 0; page < 10; page++) {
+    const query: Record<string, string> = {
+      page_size: "50",
+      sort_field: "update_time",
+      sort_order: "DESC",
+    };
     if (pageToken) query.page_token = pageToken;
 
-    const data = await tiktokRequest("POST", "/order/202309/orders/search", {
+    const data = await tiktokRequest(ctx, "POST", "/order/202309/orders/search", {
       query,
-      body: { create_time_ge: createTimeGe },
+      body: { update_time_ge: updateTimeGe },
+      supabase,
     });
 
-    const orders = data?.orders || [];
+    const orders = Array.isArray(data?.orders) ? data.orders : [];
     for (const o of orders) {
       processed++;
       try {
-        const tiktokOrderId = String(o.id);
-        const localStatus = STATUS_MAP[o.status] || "pending";
-
-        const items = (o.line_items || []).map((li: any) => ({
-          tiktok_sku_id: li.sku_id ? String(li.sku_id) : null,
-          seller_sku: li.seller_sku || null,
-          name: li.product_name,
-          quantity: 1,
-          price: Number(li.sale_price ?? li.original_price ?? 0),
-          product_id: null as string | null,
-          variation_id: null as string | null,
-        }));
-
-        // Resolve local products through mappings
-        for (const item of items) {
-          if (!item.tiktok_sku_id) continue;
-          const { data: map } = await supabase
-            .from("tiktok_product_mappings")
-            .select("product_id, variation_id")
-            .eq("tiktok_sku_id", item.tiktok_sku_id)
-            .maybeSingle();
-          if (map) {
-            item.product_id = map.product_id;
-            item.variation_id = map.variation_id;
-          }
-        }
-
-        const total = Number(o.payment?.total_amount ?? 0) ||
-          items.reduce((s: number, i: any) => s + i.price * i.quantity, 0);
-
-        const { data: existing } = await supabase
-          .from("tiktok_order_mappings")
-          .select("id, order_id, local_status, stock_deducted")
-          .eq("tiktok_order_id", tiktokOrderId)
-          .maybeSingle();
-
-        if (existing?.order_id) {
-          if (existing.local_status !== localStatus) {
-            await supabase.from("orders").update({ status: localStatus }).eq("id", existing.order_id);
-            await supabase
-              .from("tiktok_order_mappings")
-              .update({ tiktok_status: o.status, local_status: localStatus, raw_payload: o })
-              .eq("id", existing.id);
-            updated++;
-          }
-          continue;
-        }
-
-        const { data: newOrder, error: orderErr } = await supabase
-          .from("orders")
-          .insert({
-            external_id: `tiktok:${tiktokOrderId}`,
-            customer_email: o.buyer_email || `tiktok-${tiktokOrderId}@pedido.local`,
-            customer_name: o.recipient_address?.name || "Cliente TikTok Shop",
-            items,
-            total,
-            status: localStatus,
-            payment_status: o.status === "UNPAID" ? "pending" : "paid",
-            payment_method: "TikTok Shop",
-            store_id: config?.store_id || null,
-            shipping_address: o.recipient_address || null,
-            tracking_code: o.tracking_number || null,
-            notes: "Pedido importado do TikTok Shop",
-            metadata: { source: "tiktok_shop", tiktok_order_id: tiktokOrderId },
-          })
-          .select("id")
-          .single();
-
-        if (orderErr) throw orderErr;
-
-        let stockDeducted = false;
-        if (["confirmed", "shipped", "delivered"].includes(localStatus)) {
-          await deductStockForOrder(supabase, newOrder.id, items.filter((i: any) => i.product_id));
-          stockDeducted = true;
-        }
-
-        await supabase.from("tiktok_order_mappings").insert({
-          tiktok_order_id: tiktokOrderId,
-          order_id: newOrder.id,
-          tiktok_status: o.status,
-          local_status: localStatus,
-          total,
-          stock_deducted: stockDeducted,
-          raw_payload: o,
-        });
-
-        created++;
+        const outcome = await upsertTikTokOrder(supabase, ctx.config, o);
+        if (outcome === "created") created++;
+        else if (outcome === "updated") updated++;
       } catch (err) {
         failed++;
-        console.error("TikTok order import error:", err);
+        errors.push(`Pedido #${o?.id}: ${String((err as Error)?.message || err)}`);
       }
     }
 
-    pageToken = data?.next_page_token || "";
-  } while (pageToken);
+    pageToken = (data?.next_page_token || "").trim();
+    if (!pageToken || orders.length === 0) break;
+  }
 
   await supabase
     .from("tiktok_integration")
     .update({ last_order_sync_at: new Date().toISOString() })
-    .not("id", "is", null);
+    .eq("id", ctx.config.id);
 
-  await logSync(supabase, "orders", "inbound", failed > 0 ? "partial" : "success", processed, failed,
-    `${created} novos, ${updated} atualizados`);
+  await logSync(
+    supabase,
+    "pull-orders",
+    "inbound",
+    failed > 0 ? (created + updated > 0 ? "partial" : "error") : "success",
+    processed,
+    failed,
+    `${created} pedido(s) novo(s), ${updated} atualizado(s)${failed ? `, ${failed} falha(s)` : ""}`,
+    errors.length ? { errors: errors.slice(0, 20) } : null,
+  );
 
-  return { processed, created, updated, failed };
+  return { processed, created, updated, failed, errors: errors.slice(0, 10) };
 }
 
-/* ------------------------- HANDLER ------------------------- */
+/* ---------------------- UNIFIED 5-MIN CRON SYNC ---------------------- */
+
+async function cronSync(supabase: any, ctx: TikTokContext) {
+  // Token refresh already ran inside loadTikTokContext when < 24h to expiry
+  if (!ctx.config?.is_active) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: "Integração desativada",
+      token_refreshed: ctx.tokenRefreshed,
+    };
+  }
+
+  const result: Record<string, unknown> = {
+    ok: true,
+    token_refreshed: ctx.tokenRefreshed,
+  };
+
+  if (ctx.config.auto_sync_stock) {
+    try {
+      result.stock_queue = await flushStockQueue(supabase, ctx);
+      result.stock_reconcile = await pushStock(supabase, ctx, true);
+    } catch (err) {
+      const msg = String((err as Error)?.message || err);
+      result.stock_error = msg;
+      await logSync(supabase, "cron-stock", "outbound", "error", 0, 1, msg);
+    }
+  }
+
+  if (ctx.config.auto_import_orders) {
+    try {
+      result.orders = await pullOrders(supabase, ctx, 2);
+    } catch (err) {
+      const msg = String((err as Error)?.message || err);
+      result.orders_error = msg;
+      await logSync(supabase, "cron-orders", "inbound", "error", 0, 1, msg);
+    }
+  }
+
+  return result;
+}
+
+/* ------------------------- HTTP HANDLER ------------------------- */
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   const url = new URL(req.url);
-  const action = url.searchParams.get("action") || "";
-
-  const auth = await requireAdmin(req);
-  if (!auth.ok) return json({ error: auth.error }, 401);
-
-  if (!APP_KEY || !APP_SECRET) {
-    return json({ error: "APP KEY / APP SECRET do TikTok Shop não configurados." }, 400);
-  }
+  const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+  const action = url.searchParams.get("action") || String(body?.action || "");
 
   const supabase = serviceClient();
 
-  try {
-    const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
-
-    await loadCredentials(supabase);
-
-    if (action === "authorize") return json(await authorize(supabase, String(body.auth_code || "")));
-    if (action === "refresh-token") return json(await refreshToken(supabase));
-    if (action === "auth-status") return json(await authStatus(supabase));
-    if (action === "auth-url") return json(authUrl(String(body.service_id || "")));
-    if (action === "clear-auth") return json(await clearAuth(supabase));
-
-    if (!ACCESS_TOKEN) {
-      return json({ error: "Token do vendedor ausente. Cole o código de autorização e clique em Autorizar." }, 400);
+  // Route authentication per action
+  if (action === "cron-sync") {
+    const cronErr = authenticateCronRequest(req);
+    if (cronErr) {
+      const adminCheck = await requireAdmin(req);
+      if (!adminCheck.ok) return cronErr;
     }
+  } else if (action === "flush-stock-queue") {
+    const triggerOk = await verifyTriggerToken(supabase, req);
+    if (!triggerOk) {
+      const cronErr = authenticateCronRequest(req);
+      if (cronErr) {
+        const adminCheck = await requireAdmin(req);
+        if (!adminCheck.ok) return jsonResponse({ error: "Não autenticado" }, 401);
+      }
+    }
+  } else {
+    const auth = await requireAdmin(req);
+    if (!auth.ok) return jsonResponse({ error: auth.error }, 401);
+  }
 
+  const { appKey, appSecret, envShopId } = getAppCredentials();
+  if (!appKey || !appSecret) {
+    return jsonResponse({ error: "APP KEY / APP SECRET do TikTok Shop não configurados." }, 400);
+  }
+
+  try {
+    if (action === "authorize") return jsonResponse(await authorize(supabase, String(body.auth_code || "")));
+    if (action === "refresh-token") {
+      const saved = await refreshSellerToken(supabase, true);
+      return jsonResponse({ refreshed: true, access_token_expires_at: saved.access_token_expires_at });
+    }
+    if (action === "auth-status") return jsonResponse(await authStatus(supabase));
+    if (action === "auth-url") return jsonResponse(authUrl(String(body.service_id || "")));
+    if (action === "clear-auth") return jsonResponse(await clearAuth(supabase));
+
+    const ctx = await loadTikTokContext(supabase);
+
+    // Local read/config actions work even before token check
     switch (action) {
-      case "test-connection":
-        return json(await testConnection(supabase));
-
-
       case "get-config":
-        return json(await getConfig(supabase));
+        return jsonResponse(ctx.config);
 
       case "save-config": {
-        const current = await getConfig(supabase);
+        const current = ctx.config;
+        const salesStoreId = body.sales_store_id ?? body.store_id ?? current.sales_store_id ?? DEFAULT_TIKTOK_STORE_ID;
+        const stockStoreId = body.stock_store_id ?? current.stock_store_id ?? DEFAULT_ONLINE_STORE_ID;
         const { data, error } = await supabase
           .from("tiktok_integration")
           .update({
-            store_id: body.store_id ?? current.store_id,
+            store_id: salesStoreId,
+            sales_store_id: salesStoreId,
+            stock_store_id: stockStoreId,
             is_active: body.is_active ?? current.is_active,
             auto_sync_stock: body.auto_sync_stock ?? current.auto_sync_stock,
             auto_sync_price: body.auto_sync_price ?? current.auto_sync_price,
             auto_import_orders: body.auto_import_orders ?? current.auto_import_orders,
             shop_name: body.shop_name ?? current.shop_name,
-            shop_id: body.shop_id ?? current.shop_id ?? SHOP_ID,
+            shop_id: body.shop_id ?? current.shop_id ?? envShopId,
+            default_weight_kg: body.default_weight_kg ?? current.default_weight_kg ?? 0.3,
+            default_length_cm: body.default_length_cm ?? current.default_length_cm ?? 25,
+            default_width_cm: body.default_width_cm ?? current.default_width_cm ?? 20,
+            default_height_cm: body.default_height_cm ?? current.default_height_cm ?? 5,
+            default_save_mode: body.default_save_mode ?? current.default_save_mode ?? "LISTING",
           })
           .eq("id", current.id)
           .select()
           .single();
         if (error) throw error;
-        return json(data);
+        return jsonResponse(data);
       }
-
-      case "pull-products":
-        return json(await pullProducts(supabase));
-
-      case "push-stock":
-        return json(await pushStock(supabase));
-
-      case "pull-orders":
-        return json(await pullOrders(supabase, Number(body.sinceHours) || 72));
 
       case "get-logs": {
         const { data } = await supabase
           .from("tiktok_sync_logs")
           .select("*")
           .order("created_at", { ascending: false })
-          .limit(50);
-        return json(data || []);
+          .limit(60);
+        return jsonResponse(data || []);
       }
 
+      case "get-mapping-summary":
+        return jsonResponse(await computeMappingSummary(supabase));
+
       case "get-product-mappings": {
-        const { data } = await supabase
-          .from("tiktok_product_mappings")
-          .select("*, products(name), product_variations(sku)")
-          .order("updated_at", { ascending: false })
-          .limit(500);
-        return json(data || []);
+        const all: any[] = [];
+        for (let from = 0; from < 5000; from += 1000) {
+          const { data, error } = await supabase
+            .from("tiktok_product_mappings")
+            .select("*, products(name, price), product_variations(sku, price)")
+            .order("updated_at", { ascending: false })
+            .range(from, from + 999);
+          if (error) throw error;
+          const rows = data || [];
+          all.push(...rows);
+          if (rows.length < 1000) break;
+        }
+        return jsonResponse(all);
       }
 
       case "get-order-mappings": {
@@ -777,17 +1066,99 @@ serve(async (req) => {
           .select("*")
           .order("created_at", { ascending: false })
           .limit(200);
-        return json(data || []);
+        return jsonResponse(data || []);
       }
 
+      case "link-mapping": {
+        const mappingId = String(body.mapping_id || "").trim();
+        const productId = String(body.product_id || "").trim();
+        const variationId = body.variation_id ? String(body.variation_id).trim() : null;
+        if (!mappingId || !productId) throw new Error("Informe o vínculo e o produto do sistema.");
+        const { data, error } = await supabase
+          .from("tiktok_product_mappings")
+          .update({
+            product_id: productId,
+            variation_id: variationId,
+            sync_status: "linked",
+            sync_error: null,
+            last_synced_at: new Date().toISOString(),
+          })
+          .eq("id", mappingId)
+          .select("*, products(name, price), product_variations(sku, price)")
+          .single();
+        if (error) throw error;
+        await logSync(supabase, "link-mapping", "inbound", "success", 1, 0, `SKU ${data.seller_sku || data.tiktok_sku_id} vinculado manualmente`);
+        return jsonResponse(data);
+      }
+
+      case "unlink-mapping": {
+        const mappingId = String(body.mapping_id || "").trim();
+        if (!mappingId) throw new Error("Informe o ID do vínculo.");
+        const { data, error } = await supabase
+          .from("tiktok_product_mappings")
+          .update({
+            product_id: null,
+            variation_id: null,
+            sync_status: "unmatched",
+            sync_error: null,
+          })
+          .eq("id", mappingId)
+          .select()
+          .single();
+        if (error) throw error;
+        return jsonResponse(data);
+      }
+    }
+
+    if (!ctx.accessToken) {
+      const msg = "Token do vendedor ausente. Cole o código de autorização e clique em Autorizar.";
+      await logSync(supabase, action || "unknown", "n/a", "error", 0, 1, msg);
+      return jsonResponse({ error: msg }, 400);
+    }
+
+    switch (action) {
+      case "test-connection":
+        return jsonResponse(await testConnection(supabase, ctx));
+
+      case "pull-products":
+        return jsonResponse(
+          await pullProducts(supabase, ctx, {
+            page_token: body.page_token,
+            max_pages: body.max_pages,
+          }),
+        );
+
+      case "publish-products":
+        return jsonResponse(
+          await publishProducts(supabase, ctx, body.product_ids || [], {
+            save_mode: body.save_mode,
+            weight_kg: body.weight_kg,
+            length_cm: body.length_cm,
+            width_cm: body.width_cm,
+            height_cm: body.height_cm,
+          }),
+        );
+
+      case "push-stock":
+        return jsonResponse(await pushStock(supabase, ctx, Boolean(body.only_changed)));
+
+      case "flush-stock-queue":
+        return jsonResponse(await flushStockQueue(supabase, ctx));
+
+      case "pull-orders":
+        return jsonResponse(await pullOrders(supabase, ctx, Number(body.sinceHours) || 72));
+
+      case "cron-sync":
+        return jsonResponse(await cronSync(supabase, ctx));
+
       default:
-        return json({ error: `Ação desconhecida: ${action}` }, 400);
+        return jsonResponse({ error: `Ação desconhecida: ${action}` }, 400);
     }
   } catch (err) {
-    console.error("tiktok-sync error:", err);
-    await logSync(supabase, action || "unknown", "n/a", "error", 0, 0, String(err));
     const message = String(err instanceof Error ? err.message : err);
+    console.error(`tiktok-sync [${action}] error:`, err);
+    await logSync(supabase, action || "unknown", "n/a", "error", 0, 1, message);
     const isCredential = /auth code|access_token|Invalid credentials|Service ID|refresh token|shop_cipher/i.test(message);
-    return json({ error: message }, isCredential ? 400 : 500);
+    return jsonResponse({ error: message }, isCredential ? 400 : 500);
   }
 });
