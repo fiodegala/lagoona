@@ -677,6 +677,13 @@ export default function TikTokIntegration() {
                               ))}
                             </div>
                           )}
+                          {Array.isArray(l.details?.failed) && l.details.failed.length > 0 && (
+                            <div className="mt-1 space-y-0.5 text-destructive whitespace-normal break-words">
+                              {l.details.failed.slice(0, 3).map((f, idx) => (
+                                <div key={idx}>{f.error}</div>
+                              ))}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">{new Date(l.created_at).toLocaleString('pt-BR')}</TableCell>
                       </TableRow>

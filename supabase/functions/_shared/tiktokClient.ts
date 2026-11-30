@@ -340,7 +340,7 @@ export async function tiktokRequest(
 export async function tiktokUploadImage(
   ctx: TikTokContext,
   imageUrl: string,
-  useCase: "MAIN_IMAGE" | "ATTRIBUTE_IMAGE" | "DESCRIPTION_IMAGE" = "MAIN_IMAGE",
+  useCase: "MAIN_IMAGE" | "ATTRIBUTE_IMAGE" | "DESCRIPTION_IMAGE" | "SIZE_CHART_IMAGE" = "MAIN_IMAGE",
 ): Promise<{ uri: string; url: string }> {
   const imgRes = await fetch(imageUrl, { signal: AbortSignal.timeout(20_000) });
   if (!imgRes.ok) throw new Error(`Não foi possível baixar imagem (${imgRes.status}): ${imageUrl}`);

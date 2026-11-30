@@ -31,7 +31,11 @@ export interface TikTokSyncLog {
   items_processed: number;
   items_failed: number;
   message: string | null;
-  details?: { errors?: string[]; [key: string]: unknown } | null;
+  details?: {
+    errors?: string[];
+    failed?: Array<{ product_id?: string; error: string }>;
+    [key: string]: unknown;
+  } | null;
   created_at: string;
 }
 
@@ -122,9 +126,11 @@ export interface TikTokPublishResult {
     product_id: string;
     product_name: string;
     tiktok_product_id: string;
+    tiktok_status?: string;
     category_id: string;
     skus_created: number;
   }>;
+  skipped?: Array<{ product_id: string; reason: string; tiktok_product_id?: string }>;
   failed: Array<{ product_id: string; error: string }>;
 }
 

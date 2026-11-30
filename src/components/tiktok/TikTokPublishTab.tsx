@@ -120,25 +120,29 @@ export default function TikTokPublishTab({ config, stockStoreName = 'Bernardo Sa
   };
 
   const handlePublish = async () => {
-    const ids = Array.from(selectedIds);
+    const ids = Array.from(selectedIds).filter((id) => !linkedProductIds.has(id));
     if (ids.length === 0) return;
     setPublishing(true);
     let okCount = 0;
     const errors: string[] = [];
 
     try {
-      for (let i = 0; i < ids.length; i++) {
-        const pid = ids[i];
-        const prod = products.find((p) => p.id === pid);
-        setProgress(`Publicando ${i + 1}/${ids.length}: ${prod?.name || pid}...`);
+      const batchSize = 3;
+      for (let i = 0; i < ids.length; i += batchSize) {
+        const chunk = ids.slice(i, i + batchSize);
+        const endIdx = Math.min(i + chunk.length, ids.length);
+        setProgress(`Publicando lote ${i + 1}–${endIdx} de ${ids.length}...`);
         try {
-          const res = await tiktokService.publishProducts([pid], {
+          const res = await tiktokService.publishProducts(chunk, {
             save_mode: config?.default_save_mode || 'LISTING',
           });
           okCount += res.published.length;
-          for (const f of res.failed) errors.push(`${prod?.name || pid}: ${f.error}`);
+          for (const f of res.failed) {
+            const prod = products.find((p) => p.id === f.product_id);
+            errors.push(`${prod?.name || f.product_id}: ${f.error}`);
+          }
         } catch (err) {
-          errors.push(`${prod?.name || pid}: ${String((err as Error).message)}`);
+          errors.push(`Lote ${i + 1}–${endIdx}: ${String((err as Error).message)}`);
         }
       }
 
@@ -216,7 +220,11 @@ export default function TikTokPublishTab({ config, stockStoreName = 'Bernardo Sa
                   return (
                     <TableRow key={p.id}>
                       <TableCell>
-                        <Checkbox checked={selectedIds.has(p.id)} onCheckedChange={() => toggle(p.id)} />
+                        <Checkbox
+                          checked={selectedIds.has(p.id)}
+                          disabled={isLinked || publishing}
+                          onCheckedChange={() => toggle(p.id)}
+                        />
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2.5">

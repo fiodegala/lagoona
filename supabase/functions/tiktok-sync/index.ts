@@ -31,6 +31,15 @@ import {
   extractColorAndSize,
   type LocalVariationEntry,
 } from "../_shared/tiktokSmartMatch.ts";
+import {
+  FDG_TIKTOK_BRAND_ID,
+  getSizeChartImageUrl,
+  collectProductImageUrls,
+  buildSafeDescription,
+  buildNormalizedVariationSpecs,
+  buildRequiredProductAttributes,
+  sanitizeSkuValue,
+} from "../_shared/tiktokPublishRules.ts";
 
 /* ---------------------- AUTH HELPERS ---------------------- */
 
@@ -536,6 +545,14 @@ async function inspectProduct(supabase: any, ctx: TikTokContext, tiktokProductId
     id: String(detail?.id || pid),
     title: detail?.title || null,
     status: listingStatus,
+    category_chains: detail?.category_chains || [],
+    brand: detail?.brand || null,
+    size_chart: detail?.size_chart || null,
+    product_attributes: detail?.product_attributes || [],
+    package_weight: detail?.package_weight || null,
+    package_dimensions: detail?.package_dimensions || null,
+    certifications: detail?.certifications || [],
+    main_images_count: Array.isArray(detail?.main_images) ? detail.main_images.length : 0,
     skus: skus.map((s: any) => ({
       id: String(s.id || ""),
       seller_sku: s.seller_sku || null,
@@ -757,11 +774,34 @@ async function smartMatchUnlinked(supabase: any, ctx: TikTokContext, enrichVaria
 
 /* ---------------------- ITEM 1: PUBLISH PRODUCTS TO TIKTOK ---------------------- */
 
-function stripHtmlToSafeTikTokDesc(name: string, description: string | null): string {
-  const raw = (description || "").trim();
-  if (!raw) return `<p>${name}</p>`;
-  if (/<p>|<ul>|<li>|<br/i.test(raw)) return raw.slice(0, 9500);
-  return `<p>${raw.replace(/\n+/g, "</p><p>")}</p>`.slice(0, 9500);
+interface PublishBatchCache {
+  categoryRules: Map<string, any>;
+  categoryAttrs: Map<string, any[]>;
+  sizeChartUris: Map<string, string>;
+}
+
+function createPublishCache(): PublishBatchCache {
+  return {
+    categoryRules: new Map(),
+    categoryAttrs: new Map(),
+    sizeChartUris: new Map(),
+  };
+}
+
+async function loadCategoryMeta(ctx: TikTokContext, supabase: any, categoryId: string, cache: PublishBatchCache) {
+  let rules = cache.categoryRules.get(categoryId);
+  let attributes = cache.categoryAttrs.get(categoryId);
+  if (rules === undefined || attributes === undefined) {
+    const [r, a] = await Promise.all([
+      tiktokRequest(ctx, "GET", `/product/202309/categories/${categoryId}/rules`, { supabase }).catch(() => null),
+      tiktokRequest(ctx, "GET", `/product/202309/categories/${categoryId}/attributes`, { supabase }).catch(() => null),
+    ]);
+    rules = r || {};
+    attributes = Array.isArray(a?.attributes) ? a.attributes : [];
+    cache.categoryRules.set(categoryId, rules);
+    cache.categoryAttrs.set(categoryId, attributes);
+  }
+  return { rules, attributes };
 }
 
 async function publishSingleProduct(
@@ -776,12 +816,32 @@ async function publishSingleProduct(
     width_cm?: number;
     height_cm?: number;
   },
+  cache: PublishBatchCache = createPublishCache(),
 ) {
+  // Duplicate guard: never create a second listing for a product already linked to a non-deleted TikTok listing
+  const { data: existingLink } = await supabase
+    .from("tiktok_product_mappings")
+    .select("tiktok_product_id, tiktok_status")
+    .eq("product_id", productId)
+    .neq("tiktok_status", "DELETED")
+    .limit(1)
+    .maybeSingle();
+
+  if (existingLink?.tiktok_product_id) {
+    return {
+      skipped: true as const,
+      reason: "already_linked",
+      product_id: productId,
+      tiktok_product_id: String(existingLink.tiktok_product_id),
+      tiktok_status: existingLink.tiktok_status || null,
+    };
+  }
+
   const stockStoreId = ctx.config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
 
   const { data: product, error: prodErr } = await supabase
     .from("products")
-    .select("id, name, description, price, image_url, weight_kg, width_cm, height_cm, depth_cm, barcode, metadata")
+    .select("id, name, description, price, image_url, weight_kg, width_cm, height_cm, depth_cm, barcode, metadata, category_id, categories(name)")
     .eq("id", productId)
     .single();
   if (prodErr || !product) throw new Error("Produto não encontrado no sistema.");
@@ -816,120 +876,187 @@ async function publishSingleProduct(
   // Fetch stock from Online store
   const stockMap = await getStoreStockMap(supabase, stockStoreId, [productId]);
 
-  // Collect unique image URLs (product main + gallery + variation images, max 9)
-  const rawImageUrls: string[] = [];
-  const pushImg = (u?: string | null) => {
-    if (u && typeof u === "string" && u.startsWith("http") && !rawImageUrls.includes(u)) {
-      rawImageUrls.push(u);
-    }
-  };
-  pushImg(product.image_url);
-  const metaImages = Array.isArray(product.metadata?.images)
-    ? product.metadata.images
-    : Array.isArray(product.metadata?.gallery)
-      ? product.metadata.gallery
-      : [];
-  for (const img of metaImages) pushImg(typeof img === "string" ? img : img?.url);
-  for (const v of activeVars) pushImg(v.image_url);
-
+  // Collect unique image URLs (main + gallery_images/images/gallery + variation images, max 9)
+  const rawImageUrls = collectProductImageUrls(product, activeVars);
   if (rawImageUrls.length === 0) {
     throw new Error(`Produto "${product.name}" não possui imagem cadastrada.`);
   }
 
-  // Upload main images (up to 9) and cache URL -> TikTok URI
-  const uploadedMainCache = new Map<string, string>();
-  const mainImages: Array<{ uri: string }> = [];
-  for (const imgUrl of rawImageUrls.slice(0, 9)) {
-    const up = await tiktokUploadImage(ctx, imgUrl, "MAIN_IMAGE");
-    uploadedMainCache.set(imgUrl, up.uri);
-    mainImages.push({ uri: up.uri });
+  // Upload main images (up to 9) in parallel batches of 4, tolerating secondary gallery errors if >= 1 succeeds
+  const mainCandidates = rawImageUrls.slice(0, 9);
+  const mainResults: Array<{ url: string; uri: string | null; err: string | null }> = new Array(mainCandidates.length);
+  for (let i = 0; i < mainCandidates.length; i += 4) {
+    const slice = mainCandidates.slice(i, i + 4);
+    await Promise.all(
+      slice.map(async (imgUrl, offset) => {
+        try {
+          const up = await tiktokUploadImage(ctx, imgUrl, "MAIN_IMAGE");
+          mainResults[i + offset] = { url: imgUrl, uri: up.uri, err: null };
+        } catch (e) {
+          mainResults[i + offset] = { url: imgUrl, uri: null, err: String((e as Error)?.message || e) };
+        }
+      }),
+    );
   }
-
-  // Upload variant color images (ATTRIBUTE_IMAGE) for variations with distinct images
-  const uploadedAttrCache = new Map<string, string>();
-  for (const v of activeVars) {
-    if (v.image_url && !uploadedAttrCache.has(v.image_url)) {
-      try {
-        const up = await tiktokUploadImage(ctx, v.image_url, "ATTRIBUTE_IMAGE");
-        uploadedAttrCache.set(v.image_url, up.uri);
-      } catch {
-        const fallback = uploadedMainCache.get(v.image_url);
-        if (fallback) uploadedAttrCache.set(v.image_url, fallback);
-      }
+  const mainImages: Array<{ uri: string }> = [];
+  let firstValidMainImageUrl: string | null = null;
+  let lastMainUploadError: string | null = null;
+  for (const r of mainResults) {
+    if (r?.uri) {
+      if (!firstValidMainImageUrl) firstValidMainImageUrl = r.url;
+      mainImages.push({ uri: r.uri });
+    } else if (r?.err) {
+      lastMainUploadError = r.err;
     }
+  }
+  if (mainImages.length === 0) {
+    throw new Error(`Falha ao enviar imagens principais de "${product.name}": ${lastMainUploadError || "erro desconhecido"}`);
   }
 
   // Recommend leaf category via TikTok API 202309
-  const safeDesc = stripHtmlToSafeTikTokDesc(product.name, product.description);
-  const rec = await tiktokRequest(ctx, "POST", "/product/202309/categories/recommend", {
-    body: {
-      product_title: String(product.name).slice(0, 255),
-      description: safeDesc,
-      images: mainImages.slice(0, 1),
-    },
-    supabase,
-  });
+  const safeDesc = buildSafeDescription(product.name, product.description);
+  const categoryName = (product as any)?.categories?.name || null;
+  const recommendTitle = async (titleCandidate: string) =>
+    tiktokRequest(ctx, "POST", "/product/202309/categories/recommend", {
+      body: {
+        product_title: titleCandidate.slice(0, 255),
+        description: safeDesc,
+        images: mainImages.slice(0, 1),
+      },
+      supabase,
+    });
+
+  let rec: any;
+  try {
+    rec = await recommendTitle(String(product.name).trim());
+  } catch (recErr) {
+    const errMsg = String((recErr as Error)?.message || recErr);
+    if (!/does not match any category/i.test(errMsg)) throw recErr;
+    const catPrefix = /SAPATO|SNEAKER|TENIS/i.test(`${categoryName || ""} ${product.name}`)
+      ? "Tênis Sapato Masculino"
+      : categoryName
+        ? `${categoryName} Masculino`
+        : "Moda Masculina";
+    rec = await recommendTitle(`${catPrefix} ${String(product.name).trim()}`);
+  }
 
   const categories = Array.isArray(rec?.categories) ? rec.categories : [];
   const availableLeaf =
     categories.find((c: any) => c.is_leaf && Array.isArray(c.permission_statuses) && c.permission_statuses.includes("AVAILABLE")) ||
     categories.find((c: any) => c.is_leaf) ||
     categories[categories.length - 1];
-  const categoryId = String(rec?.leaf_category_id || availableLeaf?.id || "");
+  const categoryId = String(availableLeaf?.id || rec?.leaf_category_id || "");
   if (!categoryId) {
     throw new Error(`TikTok não retornou categoria recomendada para "${product.name}".`);
   }
 
-  // Build SKUs with retail price, Online stock, seller_sku, and Cor/Tamanho sales_attributes
+  // Load category rules & attributes (cached per category)
+  const { rules: categoryRules, attributes: categoryAttributes } = await loadCategoryMeta(ctx, supabase, categoryId, cache);
+
+  // Map official SALES_PROPERTY IDs when available for this category (e.g. Cor=100000, Tamanho=100007)
+  const salesPropIdByName = new Map<string, string>();
+  for (const attr of categoryAttributes) {
+    if (attr?.type !== "SALES_PROPERTY") continue;
+    const upper = String(attr.name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+    if (/^COR|^COLOR/.test(upper)) salesPropIdByName.set("Cor", String(attr.id));
+    else if (/^TAMANHO|^SIZE/.test(upper)) salesPropIdByName.set("Tamanho", String(attr.id));
+  }
+
+  // Size chart: attach whenever required or supported by category rules
+  let sizeChartPayload: { image: { uri: string } } | undefined;
+  if (categoryRules?.size_chart?.is_required || categoryRules?.size_chart?.is_supported) {
+    const chartUrl = getSizeChartImageUrl(categoryName, product.name);
+    let chartUri = cache.sizeChartUris.get(chartUrl);
+    if (!chartUri) {
+      const upChart = await tiktokUploadImage(ctx, chartUrl, "SIZE_CHART_IMAGE");
+      chartUri = upChart.uri;
+      cache.sizeChartUris.set(chartUrl, chartUri);
+    }
+    sizeChartPayload = { image: { uri: chartUri } };
+  }
+
+  // Required product attributes for this category
+  const requiredProductAttributes = buildRequiredProductAttributes(categoryAttributes);
+
+  // Build normalized SKUs with consistent sales_attributes and 100% consistent ATTRIBUTE_IMAGE URIs
   const skus: Record<string, unknown>[] = [];
-  const localVarBySku = new Map<string, { variation_id: string | null; qty: number }>();
+  const localVarBySku = new Map<string, { variation_id: string | null; qty: number; variant_name: string | null }>();
+  const localVarOrder: Array<{ seller_sku: string; variation_id: string | null; qty: number; variant_name: string | null }> = [];
 
   if (activeVars.length > 0) {
-    for (const v of activeVars) {
-      const sellerSku = (v.sku || v.barcode || `${product.id.slice(0, 6)}-${v.id.slice(0, 6)}`).trim();
-      const retailPrice = Number(v.price ?? product.price ?? 0);
-      if (retailPrice <= 0) throw new Error(`Variação ${sellerSku} sem preço de varejo válido.`);
-      const onlineQty = stockMap.get(`${productId}:${v.id}`) ?? 0;
-      localVarBySku.set(sellerSku.toUpperCase(), { variation_id: v.id, qty: onlineQty });
+    const specs = buildNormalizedVariationSpecs(product, activeVars, attrsByVar, firstValidMainImageUrl);
 
-      const rawAttrs = attrsByVar.get(v.id) || [];
-      const salesAttributes: Record<string, unknown>[] = [];
-      const colorImgUri = v.image_url ? uploadedAttrCache.get(v.image_url) : undefined;
-
-      if (rawAttrs.length > 0) {
-        for (const a of rawAttrs) {
-          const isColor = /cor|color/i.test(a.attrName);
-          salesAttributes.push({
-            name: a.attrName,
-            value_name: a.value,
-            ...(isColor && colorImgUri ? { sku_img: { uri: colorImgUri } } : {}),
-          });
-        }
-      } else {
-        salesAttributes.push({
-          name: "Modelo",
-          value_name: sellerSku,
-          ...(colorImgUri ? { sku_img: { uri: colorImgUri } } : {}),
-        });
+    // Upload unique ATTRIBUTE_IMAGE URLs in parallel batches of 4
+    const uploadedAttrCache = new Map<string, string>();
+    const needsVariantImages = specs.some((s) => s.imageAxisIndex >= 0);
+    if (needsVariantImages) {
+      const uniqueAttrUrls = Array.from(
+        new Set([firstValidMainImageUrl, ...specs.map((s) => s.variantImageUrl)].filter((u): u is string => Boolean(u))),
+      );
+      for (let i = 0; i < uniqueAttrUrls.length; i += 4) {
+        const slice = uniqueAttrUrls.slice(i, i + 4);
+        await Promise.all(
+          slice.map(async (imgUrl) => {
+            try {
+              const up = await tiktokUploadImage(ctx, imgUrl, "ATTRIBUTE_IMAGE");
+              uploadedAttrCache.set(imgUrl, up.uri);
+            } catch {
+              // Fallback handled below
+            }
+          }),
+        );
       }
+    }
+    const fallbackAttrUri = firstValidMainImageUrl ? uploadedAttrCache.get(firstValidMainImageUrl) || null : null;
+    const resolvedAttrUris = needsVariantImages
+      ? specs.map((spec) => (spec.variantImageUrl ? uploadedAttrCache.get(spec.variantImageUrl) : null) || fallbackAttrUri)
+      : [];
+    const attachSkuImages = needsVariantImages && resolvedAttrUris.length === specs.length && resolvedAttrUris.every(Boolean);
+
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i];
+      if (spec.retail_price <= 0) throw new Error(`Variação ${spec.seller_sku} sem preço de varejo válido.`);
+      const storeQty = stockMap.get(`${productId}:${spec.variation_id}`) ?? 0;
+      const variantLabel = spec.attributes.map((a) => a.value_name).join(" / ") || null;
+      const entry = {
+        seller_sku: spec.seller_sku,
+        variation_id: spec.variation_id,
+        qty: storeQty,
+        variant_name: variantLabel,
+      };
+      localVarBySku.set(spec.seller_sku.toUpperCase(), entry);
+      localVarOrder.push(entry);
+
+      const salesAttributes = spec.attributes.map((a, attrIdx) => {
+        const propId = salesPropIdByName.get(a.name);
+        const imgUri = attachSkuImages && attrIdx === spec.imageAxisIndex ? resolvedAttrUris[i] : null;
+        return {
+          ...(propId ? { id: propId } : {}),
+          name: a.name,
+          value_name: a.value_name,
+          ...(imgUri ? { sku_img: { uri: imgUri } } : {}),
+        };
+      });
 
       skus.push({
-        seller_sku: sellerSku,
-        price: { amount: retailPrice.toFixed(2), currency: "BRL" },
-        inventory: [warehouseId ? { warehouse_id: warehouseId, quantity: onlineQty } : { quantity: onlineQty }],
+        seller_sku: spec.seller_sku,
+        price: { amount: spec.retail_price.toFixed(2), currency: "BRL" },
+        inventory: [warehouseId ? { warehouse_id: warehouseId, quantity: storeQty } : { quantity: storeQty }],
         sales_attributes: salesAttributes,
       });
     }
   } else {
-    const sellerSku = (product.barcode || `FDG-${product.id.slice(0, 8)}`).trim();
+    const sellerSku = sanitizeSkuValue(product.barcode) || `FDG-${product.id.slice(0, 8)}`.toUpperCase();
     const retailPrice = Number(product.price ?? 0);
     if (retailPrice <= 0) throw new Error(`Produto "${product.name}" sem preço de varejo válido.`);
-    const onlineQty = stockMap.get(`${productId}:`) ?? 0;
-    localVarBySku.set(sellerSku.toUpperCase(), { variation_id: null, qty: onlineQty });
+    const storeQty = stockMap.get(`${productId}:`) ?? 0;
+    const entry = { seller_sku: sellerSku, variation_id: null, qty: storeQty, variant_name: null };
+    localVarBySku.set(sellerSku.toUpperCase(), entry);
+    localVarOrder.push(entry);
     skus.push({
       seller_sku: sellerSku,
       price: { amount: retailPrice.toFixed(2), currency: "BRL" },
-      inventory: [warehouseId ? { warehouse_id: warehouseId, quantity: onlineQty } : { quantity: onlineQty }],
+      inventory: [warehouseId ? { warehouse_id: warehouseId, quantity: storeQty } : { quantity: storeQty }],
       sales_attributes: [],
     });
   }
@@ -940,13 +1067,17 @@ async function publishSingleProduct(
   const heightCm = Math.max(1, Math.round(Number(product.height_cm || overrides.height_cm || ctx.config?.default_height_cm || 5)));
   const saveMode = (overrides.save_mode || ctx.config?.default_save_mode || "LISTING") === "DRAFT" ? "AS_DRAFT" : "LISTING";
 
-  const createPayload = {
+  const baseTitle = String(product.name).trim().slice(0, 255);
+  const createPayload: Record<string, unknown> = {
     save_mode: saveMode,
-    title: String(product.name).slice(0, 255),
+    title: baseTitle,
     description: safeDesc,
     category_id: categoryId,
+    brand_id: FDG_TIKTOK_BRAND_ID,
     main_images: mainImages,
     skus,
+    ...(sizeChartPayload ? { size_chart: sizeChartPayload } : {}),
+    ...(requiredProductAttributes.length > 0 ? { product_attributes: requiredProductAttributes } : {}),
     package_weight: { value: weightKg.toFixed(2), unit: "KILOGRAM" },
     package_dimensions: {
       length: String(lengthCm),
@@ -956,25 +1087,56 @@ async function publishSingleProduct(
     },
   };
 
-  const created = await tiktokRequest(ctx, "POST", "/product/202309/products", {
-    body: createPayload,
-    supabase,
-  });
+  let created: any;
+  try {
+    created = await tiktokRequest(ctx, "POST", "/product/202309/products", {
+      body: createPayload,
+      supabase,
+    });
+  } catch (firstErr) {
+    const errMsg = String((firstErr as Error)?.message || firstErr);
+    let retried = false;
+    const retryPayload: Record<string, unknown> = { ...createPayload };
+
+    if (/brand/i.test(errMsg) && retryPayload.brand_id) {
+      delete retryPayload.brand_id;
+      retried = true;
+    }
+    if (/title.*length|title.*character|title.*short/i.test(errMsg) && baseTitle.length < 30) {
+      retryPayload.title = `${baseTitle} Masculino Fio de Gala`.slice(0, 255);
+      retried = true;
+    }
+    if (!retried) throw firstErr;
+    created = await tiktokRequest(ctx, "POST", "/product/202309/products", {
+      body: retryPayload,
+      supabase,
+    });
+  }
 
   const tiktokProductId = String(created?.product_id || "");
   if (!tiktokProductId) throw new Error("TikTok não retornou o ID do produto criado.");
 
+  // Check actual listing status on TikTok (PENDING / ACTIVATE / DRAFT)
+  let actualStatus = saveMode === "AS_DRAFT" ? "DRAFT" : "PENDING";
+  try {
+    const detail = await tiktokRequest(ctx, "GET", `/product/202309/products/${tiktokProductId}`, { supabase });
+    if (detail?.status) actualStatus = String(detail.status);
+  } catch {
+    // Keep default status if read-after-write isn't ready yet
+  }
+
   const returnedSkus = Array.isArray(created?.skus) ? created.skus : [];
   const nowIso = new Date().toISOString();
-  const rowsToSave = returnedSkus.map((rSku: any) => {
+  const rowsToSave = returnedSkus.map((rSku: any, idx: number) => {
     const sellerSku = (rSku.seller_sku || "").trim();
-    const localMatch = localVarBySku.get(sellerSku.toUpperCase());
+    const localMatch = localVarBySku.get(sellerSku.toUpperCase()) || localVarOrder[idx];
     return {
       tiktok_product_id: tiktokProductId,
       tiktok_sku_id: rSku.id ? String(rSku.id) : "",
       seller_sku: sellerSku || null,
       tiktok_title: product.name,
-      tiktok_status: saveMode === "AS_DRAFT" ? "DRAFT" : "PENDING",
+      tiktok_status: actualStatus,
+      ...(localMatch?.variant_name ? { tiktok_variant_name: localMatch.variant_name } : {}),
       tiktok_price: Number(product.price || 0) || null,
       tiktok_stock: localMatch?.qty ?? 0,
       last_pushed_stock: localMatch?.qty ?? 0,
@@ -994,9 +1156,11 @@ async function publishSingleProduct(
   }
 
   return {
+    skipped: false as const,
     product_id: productId,
     product_name: product.name,
     tiktok_product_id: tiktokProductId,
+    tiktok_status: actualStatus,
     category_id: categoryId,
     skus_created: rowsToSave.length,
   };
@@ -1018,16 +1182,28 @@ async function publishProducts(
   if (ids.length === 0) throw new Error("Selecione ao menos um produto para publicar.");
 
   const warehouseId = await getDefaultWarehouseId(ctx, supabase);
+  const cache = createPublishCache();
   const published: any[] = [];
+  const skipped: Array<{ product_id: string; reason: string; tiktok_product_id?: string }> = [];
   const failed: Array<{ product_id: string; error: string }> = [];
 
-  for (const pid of ids) {
-    try {
-      const res = await publishSingleProduct(supabase, ctx, pid, warehouseId, overrides);
-      published.push(res);
-    } catch (err) {
-      failed.push({ product_id: pid, error: String((err as Error)?.message || err) });
-    }
+  // Process up to 3 products in parallel per wave to maximize throughput without hitting TikTok rate limits
+  for (let i = 0; i < ids.length; i += 3) {
+    const wave = ids.slice(i, i + 3);
+    await Promise.all(
+      wave.map(async (pid) => {
+        try {
+          const res = await publishSingleProduct(supabase, ctx, pid, warehouseId, overrides, cache);
+          if (res.skipped) {
+            skipped.push({ product_id: pid, reason: res.reason, tiktok_product_id: res.tiktok_product_id });
+          } else {
+            published.push(res);
+          }
+        } catch (err) {
+          failed.push({ product_id: pid, error: String((err as Error)?.message || err) });
+        }
+      }),
+    );
   }
 
   const status = failed.length === 0 ? "success" : published.length > 0 ? "partial" : "error";
@@ -1038,11 +1214,138 @@ async function publishProducts(
     status,
     published.length,
     failed.length,
-    `${published.length} produto(s) publicado(s) no TikTok${failed.length ? `, ${failed.length} falha(s)` : ""}`,
-    { published, failed },
+    `${published.length} produto(s) publicado(s) no TikTok${skipped.length ? `, ${skipped.length} já vinculado(s)` : ""}${failed.length ? `, ${failed.length} falha(s)` : ""}`,
+    { published, skipped, failed },
   );
 
-  return { published, failed };
+  return { published, skipped, failed };
+}
+
+/** Server-side batch publisher for remaining unlinked products (independent of browser tab). */
+async function publishUnlinkedBatch(
+  supabase: any,
+  ctx: TikTokContext,
+  opts: {
+    batch_size?: number;
+    product_ids?: string[];
+    exclude_ids?: string[];
+    only_with_stock?: boolean;
+    skip_without_image?: boolean;
+    save_mode?: string;
+  } = {},
+) {
+  const batchSize = Math.min(Math.max(Number(opts.batch_size) || 4, 1), 10);
+  const excludeSet = new Set((opts.exclude_ids || []).filter(Boolean));
+  const stockStoreId = ctx.config?.stock_store_id || DEFAULT_STOCK_STORE_ID;
+
+  // Load all already-linked product IDs (non-deleted)
+  const linkedProductIds = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("tiktok_product_mappings")
+      .select("product_id, tiktok_status")
+      .not("product_id", "is", null)
+      .range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    for (const r of rows) {
+      if (r.product_id && String(r.tiktok_status || "").toUpperCase() !== "DELETED") {
+        linkedProductIds.add(r.product_id);
+      }
+    }
+    if (rows.length < 1000) break;
+  }
+
+  // Load candidate products
+  let candidates: any[] = [];
+  if (Array.isArray(opts.product_ids) && opts.product_ids.length > 0) {
+    const { data } = await supabase
+      .from("products")
+      .select("id, name, image_url, metadata")
+      .in("id", opts.product_ids);
+    candidates = data || [];
+  } else {
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, name, image_url, metadata")
+        .order("name", { ascending: true })
+        .range(from, from + 999);
+      if (error) throw error;
+      const rows = data || [];
+      candidates.push(...rows);
+      if (rows.length < 1000) break;
+    }
+  }
+
+  const unlinked = candidates.filter((p) => !linkedProductIds.has(p.id) && !excludeSet.has(p.id));
+
+  // Check which unlinked products have at least one image (product, gallery_images, or variation image)
+  const unlinkedIds = unlinked.map((p) => p.id);
+  const varImgProductIds = new Set<string>();
+  for (let i = 0; i < unlinkedIds.length; i += 200) {
+    const slice = unlinkedIds.slice(i, i + 200);
+    const { data } = await supabase
+      .from("product_variations")
+      .select("product_id")
+      .in("product_id", slice)
+      .eq("is_active", true)
+      .not("image_url", "is", null);
+    for (const r of data || []) varImgProductIds.add(r.product_id);
+  }
+
+  const stockMap = opts.only_with_stock ? await getStoreStockMap(supabase, stockStoreId, unlinkedIds) : null;
+  const stockTotalByProduct = new Map<string, number>();
+  if (stockMap) {
+    for (const [k, qty] of stockMap.entries()) {
+      const pid = k.split(":")[0];
+      stockTotalByProduct.set(pid, (stockTotalByProduct.get(pid) || 0) + qty);
+    }
+  }
+
+  const eligible: any[] = [];
+  const withoutImage: Array<{ product_id: string; name: string }> = [];
+
+  for (const p of unlinked) {
+    const validMainImg = typeof p.image_url === "string" && p.image_url.trim().startsWith("http");
+    const hasImg =
+      validMainImg ||
+      varImgProductIds.has(p.id) ||
+      (Array.isArray(p.metadata?.gallery_images) && p.metadata.gallery_images.length > 0) ||
+      (Array.isArray(p.metadata?.images) && p.metadata.images.length > 0) ||
+      (Array.isArray(p.metadata?.gallery) && p.metadata.gallery.length > 0);
+    if (!hasImg) {
+      withoutImage.push({ product_id: p.id, name: p.name });
+      if (opts.skip_without_image !== false) continue;
+    }
+    if (opts.only_with_stock && (stockTotalByProduct.get(p.id) || 0) <= 0) continue;
+    eligible.push(p);
+  }
+
+  const batch = eligible.slice(0, batchSize);
+  if (batch.length === 0) {
+    return {
+      published: [],
+      skipped: [],
+      failed: [],
+      remaining_eligible: 0,
+      without_image_count: withoutImage.length,
+      without_image: withoutImage,
+    };
+  }
+
+  const res = await publishProducts(
+    supabase,
+    ctx,
+    batch.map((p) => p.id),
+    { save_mode: opts.save_mode || ctx.config?.default_save_mode || "LISTING" },
+  );
+
+  return {
+    ...res,
+    remaining_eligible: Math.max(0, eligible.length - batch.length),
+    without_image_count: withoutImage.length,
+  };
 }
 
 /* ---------------------- ITEM 2: STOCK SYNC ---------------------- */
@@ -1506,6 +1809,21 @@ serve(async (req) => {
       case "inspect-product":
         return jsonResponse(await inspectProduct(supabase, ctx, String(body.tiktok_product_id || "")));
 
+      case "inspect-category": {
+        const categoryId = String(body.category_id || "").trim();
+        if (!categoryId) throw new Error("Informe o category_id.");
+        const [rules, attributes, templates] = await Promise.all([
+          tiktokRequest(ctx, "GET", `/product/202309/categories/${categoryId}/rules`, { supabase }).catch((e) => ({ error: String(e) })),
+          tiktokRequest(ctx, "GET", `/product/202309/categories/${categoryId}/attributes`, { supabase }).catch((e) => ({ error: String(e) })),
+          tiktokRequest(ctx, "POST", "/product/202407/sizecharts/templates/search", {
+            query: { page_size: "50" },
+            body: {},
+            supabase,
+          }).catch((e) => ({ error: String(e) })),
+        ]);
+        return jsonResponse({ category_id: categoryId, rules, attributes, size_chart_templates: templates });
+      }
+
       case "smart-match":
         return jsonResponse(await smartMatchUnlinked(supabase, ctx, body.enrich_variants !== false));
 
@@ -1517,6 +1835,18 @@ serve(async (req) => {
             length_cm: body.length_cm,
             width_cm: body.width_cm,
             height_cm: body.height_cm,
+          }),
+        );
+
+      case "publish-batch":
+        return jsonResponse(
+          await publishUnlinkedBatch(supabase, ctx, {
+            batch_size: body.batch_size,
+            product_ids: Array.isArray(body.product_ids) ? body.product_ids : undefined,
+            exclude_ids: Array.isArray(body.exclude_ids) ? body.exclude_ids : undefined,
+            only_with_stock: Boolean(body.only_with_stock),
+            skip_without_image: body.skip_without_image !== false,
+            save_mode: body.save_mode,
           }),
         );
 
