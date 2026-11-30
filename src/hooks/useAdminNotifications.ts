@@ -1,3 +1,5 @@
+import { getPaymentMethodLabel } from '@/lib/tiktokOrderRules';
+
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { playNotificationSound, playTransferAlertSound, playServiceOrderSound, playAnnouncementSound } from '@/lib/alertSounds';
@@ -100,7 +102,7 @@ export function useAdminNotifications({ isAdmin, isOnlineStore }: NotificationOp
         addNotification({
           type: 'pos_sale',
           title: '💰 Nova Venda PDV',
-          message: `${s.customer_name || 'Cliente'} — ${fmt(s.total)} (${s.payment_method || 'N/A'})`,
+          message: `${s.customer_name || 'Cliente'} — ${fmt(s.total)} (${getPaymentMethodLabel(s.payment_method)})`,
           entityId: s.id,
         });
       })

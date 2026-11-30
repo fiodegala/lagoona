@@ -4,7 +4,7 @@ import autoTable from 'jspdf-autotable';
 
 const PAY_LABELS: Record<string, string> = {
   cash: 'Dinheiro', card: 'Cartão', credit: 'Crédito', debit: 'Débito', pix: 'PIX',
-  mixed: 'Misto', boleto: 'Boleto', cheque: 'Cheque',
+  mixed: 'Misto', boleto: 'Boleto', cheque: 'Cheque', tiktok: 'TikTok Shop',
 };
 const STATUS_LABELS: Record<string, string> = {
   completed: 'Concluída', cancelled: 'Cancelada', pending: 'Pendente',

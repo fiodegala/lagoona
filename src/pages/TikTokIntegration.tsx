@@ -526,8 +526,16 @@ export default function TikTokIntegration() {
             </div>
 
             <div className="text-xs text-muted-foreground">
-              Última sincronização de produtos: {config?.last_sync_at ? new Date(config.last_sync_at).toLocaleString('pt-BR') : '—'} ·
-              {' '}Última de pedidos: {config?.last_order_sync_at ? new Date(config.last_order_sync_at).toLocaleString('pt-BR') : '—'}
+              <div>
+                Última sincronização de produtos: {config?.last_sync_at ? new Date(config.last_sync_at).toLocaleString('pt-BR') : '—'} ·
+                {' '}Última de pedidos: {config?.last_order_sync_at ? new Date(config.last_order_sync_at).toLocaleString('pt-BR') : '—'}
+              </div>
+              <div>
+                Baixa automática de estoque em {stockStoreName}:{' '}
+                {config?.stock_deduction_enabled_at
+                  ? `ativa para pedidos criados a partir de ${new Date(config.stock_deduction_enabled_at).toLocaleString('pt-BR')} (anteriores entram em Vendas sem baixar estoque)`
+                  : 'será definida automaticamente quando a integração for ativada'}
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -550,6 +558,29 @@ export default function TikTokIntegration() {
 
           <TabsContent value="orders">
             <Card>
+              {orderMappings.some((o) => o.sync_status === 'error' || Boolean(o.sync_error)) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-destructive/5 px-4 py-3 text-sm">
+                  <div className="flex items-center gap-2 text-destructive">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      {orderMappings.filter((o) => o.sync_status === 'error' || Boolean(o.sync_error)).length} pedido(s) com erro na gravação.
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      run('retry-orders', () => tiktokService.retryOrderErrors(), (r: { created: number; updated: number; failed: number }) =>
+                        `${r.created} gravado(s) · ${r.updated} atualizado(s) · ${r.failed} falha(s)`,
+                      )
+                    }
+                  >
+                    {busy === 'retry-orders' ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <RefreshCw className="h-4 w-4 mr-1" />}
+                    Reprocessar falhas
+                  </Button>
+                </div>
+              )}
               <CardContent className="p-0 overflow-x-auto">
                 <Table>
                   <TableHeader>
@@ -559,25 +590,52 @@ export default function TikTokIntegration() {
                       <TableHead>Status</TableHead>
                       <TableHead>Total</TableHead>
                       <TableHead>Estoque ({stockStoreName})</TableHead>
-                      <TableHead>Importado em</TableHead>
+                      <TableHead>Data do pedido</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {orderMappings.length === 0 && (
                       <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">Nenhum pedido importado ainda.</TableCell></TableRow>
                     )}
-                    {orderMappings.map((o) => (
-                      <TableRow key={o.id}>
-                        <TableCell className="font-mono text-xs">{o.tiktok_order_id}</TableCell>
-                        <TableCell className="text-sm">{o.buyer_name || '—'}</TableCell>
-                        <TableCell><Badge variant="secondary">{o.local_status || o.tiktok_status}</Badge></TableCell>
-                        <TableCell>{o.total != null ? o.total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—'}</TableCell>
-                        <TableCell className="text-xs">
-                          {o.stock_restored ? 'Devolvido' : o.stock_deducted ? 'Baixado' : 'Pendente'}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{new Date(o.created_at).toLocaleString('pt-BR')}</TableCell>
-                      </TableRow>
-                    ))}
+                    {orderMappings.map((o) => {
+                      const hasError = o.sync_status === 'error' || Boolean(o.sync_error);
+                      return (
+                        <TableRow key={o.id} className={hasError ? 'bg-destructive/5' : undefined}>
+                          <TableCell className="font-mono text-xs">{o.tiktok_order_id}</TableCell>
+                          <TableCell className="text-sm">{o.buyer_name || '—'}</TableCell>
+                          <TableCell>
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <Badge variant="secondary">{o.local_status || o.tiktok_status}</Badge>
+                                {hasError && <Badge variant="destructive">Erro na gravação</Badge>}
+                              </div>
+                              {o.sync_error && (
+                                <p className="text-xs text-destructive max-w-md whitespace-normal break-words">
+                                  {o.sync_error}
+                                </p>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>{o.total != null ? o.total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '—'}</TableCell>
+                          <TableCell className="text-xs">
+                            {o.stock_restored ? (
+                              <span>Devolvido</span>
+                            ) : o.stock_deducted ? (
+                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">Baixado</span>
+                            ) : o.stock_deduction_skipped_reason ? (
+                              <span className="text-amber-700 dark:text-amber-400">
+                                Sem baixa ({o.stock_deduction_skipped_reason})
+                              </span>
+                            ) : (
+                              <span>Pendente</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {new Date(o.tiktok_created_at || o.created_at).toLocaleString('pt-BR')}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </CardContent>
@@ -610,7 +668,16 @@ export default function TikTokIntegration() {
                         </TableCell>
                         <TableCell><Badge variant={statusVariant(l.status)}>{l.status}</Badge></TableCell>
                         <TableCell>{l.items_processed} / {l.items_failed} falhas</TableCell>
-                        <TableCell className="max-w-md truncate text-xs">{l.message || '—'}</TableCell>
+                        <TableCell className="max-w-md text-xs">
+                          <div>{l.message || '—'}</div>
+                          {Array.isArray(l.details?.errors) && l.details.errors.length > 0 && (
+                            <div className="mt-1 space-y-0.5 text-destructive whitespace-normal break-words">
+                              {l.details.errors.slice(0, 3).map((errText, idx) => (
+                                <div key={idx}>{errText}</div>
+                              ))}
+                            </div>
+                          )}
+                        </TableCell>
                         <TableCell className="text-xs text-muted-foreground">{new Date(l.created_at).toLocaleString('pt-BR')}</TableCell>
                       </TableRow>
                     ))}

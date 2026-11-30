@@ -13,7 +13,7 @@ import {
   Package, ShoppingCart, Key, TrendingUp, Users, DollarSign, 
   Star, Tag, ArrowUpRight, ArrowDownRight, Clock, CheckCircle,
   XCircle, AlertCircle, Store, CreditCard, Banknote, QrCode, Percent,
-  Calendar, CalendarRange, Target, TrendingDown
+  Calendar, CalendarRange, Target, TrendingDown, ShoppingBag
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Link } from 'react-router-dom';
@@ -59,6 +59,9 @@ interface POSStats {
     card: { count: number; total: number; credit: number; debit: number };
     pix: { count: number; total: number };
     mixed: { count: number; total: number };
+    boleto: { count: number; total: number };
+    cheque: { count: number; total: number };
+    tiktok: { count: number; total: number };
   };
   averageTicket: number;
   averageProductTicket: number;
@@ -584,6 +587,9 @@ const Dashboard = () => {
       card: { count: 0, total: 0, credit: 0, debit: 0 },
       pix: { count: 0, total: 0 },
       mixed: { count: 0, total: 0 },
+      boleto: { count: 0, total: 0 },
+      cheque: { count: 0, total: 0 },
+      tiktok: { count: 0, total: 0 },
     };
 
     let installmentSales = 0;
@@ -944,7 +950,7 @@ const Dashboard = () => {
 
     const PAYMENT_LABELS: Record<string, string> = {
       cash: 'Dinheiro', card: 'Cartão', pix: 'PIX', mixed: 'Misto', online: 'Online',
-      credit_card: 'Cartão', debit_card: 'Cartão', boleto: 'Boleto',
+      credit_card: 'Cartão', debit_card: 'Cartão', boleto: 'Boleto', cheque: 'Cheque', tiktok: 'TikTok Shop',
     };
     const byPayment: Record<string, { count: number; total: number }> = {};
     promoItems.forEach(item => {
@@ -2057,6 +2063,9 @@ const Dashboard = () => {
                             { name: 'Débito', value: posStats.paymentMethods.card.debit > 0 ? (posStats.paymentMethods.card.total * posStats.paymentMethods.card.debit / posStats.paymentMethods.card.count) || 0 : 0, color: 'hsl(199, 89%, 48%)' },
                             { name: 'PIX', value: posStats.paymentMethods.pix.total, color: 'hsl(172, 66%, 50%)' },
                             { name: 'Misto', value: posStats.paymentMethods.mixed.total, color: 'hsl(271, 91%, 65%)' },
+                            { name: 'Boleto', value: posStats.paymentMethods.boleto.total, color: 'hsl(38, 92%, 50%)' },
+                            { name: 'Cheque', value: posStats.paymentMethods.cheque.total, color: 'hsl(24, 75%, 50%)' },
+                            { name: 'TikTok Shop', value: posStats.paymentMethods.tiktok.total, color: 'hsl(340, 82%, 52%)' },
                           ].filter(d => d.value > 0)}
                           cx="50%"
                           cy="50%"
@@ -2071,6 +2080,9 @@ const Dashboard = () => {
                             { name: 'Débito', value: posStats.paymentMethods.card.debit > 0 ? (posStats.paymentMethods.card.total * posStats.paymentMethods.card.debit / posStats.paymentMethods.card.count) || 0 : 0, color: 'hsl(199, 89%, 48%)' },
                             { name: 'PIX', value: posStats.paymentMethods.pix.total, color: 'hsl(172, 66%, 50%)' },
                             { name: 'Misto', value: posStats.paymentMethods.mixed.total, color: 'hsl(271, 91%, 65%)' },
+                            { name: 'Boleto', value: posStats.paymentMethods.boleto.total, color: 'hsl(38, 92%, 50%)' },
+                            { name: 'Cheque', value: posStats.paymentMethods.cheque.total, color: 'hsl(24, 75%, 50%)' },
+                            { name: 'TikTok Shop', value: posStats.paymentMethods.tiktok.total, color: 'hsl(340, 82%, 52%)' },
                           ].filter(d => d.value > 0).map((entry, index) => (
                             <Cell key={`cell-${index}`} fill={entry.color} />
                           ))}
@@ -2150,6 +2162,45 @@ const Dashboard = () => {
                           </div>
                         </div>
                       )}
+
+                      {posStats.paymentMethods.boleto.count > 0 && (
+                        <div className="flex items-center justify-between text-sm">
+                          <div className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: 'hsl(38, 92%, 50%)' }} />
+                            <span className="text-muted-foreground">Boleto</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">{posStats.paymentMethods.boleto.count}x</span>
+                            <span className="font-medium">{formatCurrency(posStats.paymentMethods.boleto.total)}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {posStats.paymentMethods.cheque.count > 0 && (
+                        <div className="flex items-center justify-between text-sm">
+                          <div className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: 'hsl(24, 75%, 50%)' }} />
+                            <span className="text-muted-foreground">Cheque</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">{posStats.paymentMethods.cheque.count}x</span>
+                            <span className="font-medium">{formatCurrency(posStats.paymentMethods.cheque.total)}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {posStats.paymentMethods.tiktok.count > 0 && (
+                        <div className="flex items-center justify-between text-sm">
+                          <div className="flex items-center gap-2">
+                            <div className="w-3 h-3 rounded-full" style={{ backgroundColor: 'hsl(340, 82%, 52%)' }} />
+                            <span className="text-muted-foreground">TikTok Shop</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">{posStats.paymentMethods.tiktok.count}x</span>
+                            <span className="font-medium">{formatCurrency(posStats.paymentMethods.tiktok.total)}</span>
+                          </div>
+                        </div>
+                      )}
                       
                       {posStats.installmentSales > 0 && (
                         <div className="pt-2 mt-2 border-t">
@@ -2222,12 +2273,16 @@ const Dashboard = () => {
                           <div className={`p-2 rounded-lg ${
                             sale.payment_method === 'cash' ? 'bg-green-500/10' :
                             sale.payment_method === 'card' ? 'bg-blue-500/10' :
-                            sale.payment_method === 'pix' ? 'bg-teal-500/10' : 'bg-purple-500/10'
+                            sale.payment_method === 'pix' ? 'bg-teal-500/10' :
+                            sale.payment_method === 'tiktok' ? 'bg-pink-500/10' : 'bg-purple-500/10'
                           }`}>
                             {sale.payment_method === 'cash' && <Banknote className="h-4 w-4 text-green-600" />}
                             {sale.payment_method === 'card' && <CreditCard className="h-4 w-4 text-blue-600" />}
                             {sale.payment_method === 'pix' && <QrCode className="h-4 w-4 text-teal-600" />}
-                            {sale.payment_method === 'mixed' && <DollarSign className="h-4 w-4 text-purple-600" />}
+                            {sale.payment_method === 'tiktok' && <ShoppingBag className="h-4 w-4 text-pink-600" />}
+                            {sale.payment_method !== 'cash' && sale.payment_method !== 'card' && sale.payment_method !== 'pix' && sale.payment_method !== 'tiktok' && (
+                              <DollarSign className="h-4 w-4 text-purple-600" />
+                            )}
                           </div>
                           <div>
                             <p className="font-medium text-sm">
@@ -2241,6 +2296,11 @@ const Dashboard = () => {
                                 <Badge variant="outline" className="text-xs py-0">
                                   {cardType === 'credit' ? 'Crédito' : 'Débito'}
                                   {installments && installments > 1 && ` ${installments}x`}
+                                </Badge>
+                              )}
+                              {sale.payment_method === 'tiktok' && (
+                                <Badge variant="outline" className="text-xs py-0">
+                                  TikTok Shop
                                 </Badge>
                               )}
                               {sale.discount_amount && sale.discount_amount > 0 && (

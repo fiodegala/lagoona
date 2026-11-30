@@ -1,6 +1,12 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { isUpdatableTikTokStatus } from "./tiktokSmartMatch.ts";
+import {
+  toFiniteNumber,
+  parseTikTokTimestamp,
+  normalizeTikTokOrderTotal,
+  shouldDeductStockForTikTokOrder,
+} from "./tiktokOrderRules.ts";
 
 export { corsHeaders };
 
@@ -643,18 +649,42 @@ async function getSystemAdminUserId(supabase: any): Promise<string> {
   throw new Error("Nenhum usuário administrador encontrado para atribuir a venda do TikTok Shop.");
 }
 
+export interface UpsertTikTokOrderResult {
+  outcome: "created" | "updated" | "unchanged";
+  tiktok_order_id: string;
+  tiktok_created_at: string;
+  tiktok_status: string;
+  local_status: string;
+  buyer_name: string;
+  total: number;
+  pos_sale_id: string | null;
+  stock_deducted: boolean;
+  stock_restored: boolean;
+  stock_deduction_skipped_reason: string | null;
+  items: Array<{
+    name: string;
+    sku: string | null;
+    quantity: number;
+    unit_price: number;
+    total: number;
+    linked: boolean;
+  }>;
+}
+
 /**
  * Idempotently imports/updates a TikTok Shop order:
  * - Creates a pos_sales record under config.sales_store_id ('TikTok Shop') when paid/active
- * - Deducts stock from config.stock_store_id once
- * - Cancels the pos_sales record and restores stock to config.stock_store_id if TikTok cancels the order
+ * - Uses payment_method = 'tiktok' (displayed as 'TikTok Shop')
+ * - Deducts stock from config.stock_store_id ONLY if order create_time >= config.stock_deduction_enabled_at
+ * - Cancels the pos_sales record and restores stock to config.stock_store_id if TikTok cancels a stock-deducted order
+ * - Persists sync errors in tiktok_order_mappings so failures are visible in the Pedidos tab
  * - Never duplicates orders (deduplicated by tiktok_order_id UNIQUE)
  */
-export async function upsertTikTokOrder(supabase: any, config: any, o: any): Promise<"created" | "updated" | "unchanged"> {
-  const tiktokOrderId = String(o.id || "").trim();
+export async function upsertTikTokOrder(supabase: any, config: any, o: any): Promise<UpsertTikTokOrderResult> {
+  const tiktokOrderId = String(o?.id || "").trim();
   if (!tiktokOrderId) throw new Error("Pedido TikTok sem ID.");
 
-  const tiktokStatus = String(o.status || "UNPAID").toUpperCase();
+  const tiktokStatus = String(o?.status || "UNPAID").toUpperCase();
   const localStatus = STATUS_MAP[tiktokStatus] || "pending";
   const isPaidActive = ["confirmed", "shipped", "delivered"].includes(localStatus);
   const isCancelled = localStatus === "cancelled";
@@ -664,21 +694,22 @@ export async function upsertTikTokOrder(supabase: any, config: any, o: any): Pro
 
   // Group TikTok line_items (TikTok sends 1 line_item per unit) by sku_id / seller_sku
   const groupedMap = new Map<string, any>();
-  for (const li of o.line_items || []) {
-    const skuId = li.sku_id ? String(li.sku_id) : "";
-    const sellerSku = (li.seller_sku || "").trim();
-    const key = skuId || sellerSku || String(li.product_id || li.product_name || Math.random());
-    const unitPrice = Number(li.sale_price ?? li.original_price ?? 0);
+  const rawLineItems = Array.isArray(o?.line_items) ? o.line_items : [];
+  for (const li of rawLineItems) {
+    const skuId = li?.sku_id ? String(li.sku_id) : "";
+    const sellerSku = String(li?.seller_sku || "").trim();
+    const key = skuId || sellerSku || String(li?.product_id || li?.product_name || crypto.randomUUID());
+    const unitPrice = Math.max(0, toFiniteNumber(li?.sale_price ?? li?.original_price, 0));
     const existingItem = groupedMap.get(key);
     if (existingItem) {
       existingItem.quantity += 1;
       existingItem.total = Number((existingItem.total + unitPrice).toFixed(2));
     } else {
-      const variantLabel = li.sku_name ? ` — ${li.sku_name}` : "";
+      const variantLabel = li?.sku_name ? ` — ${li.sku_name}` : "";
       groupedMap.set(key, {
         tiktok_sku_id: skuId || null,
         sku: sellerSku || skuId || null,
-        name: `${li.product_name || "Produto TikTok"}${variantLabel}`,
+        name: `${li?.product_name || "Produto TikTok"}${variantLabel}`,
         quantity: 1,
         unit_price: unitPrice,
         total: unitPrice,
@@ -686,7 +717,7 @@ export async function upsertTikTokOrder(supabase: any, config: any, o: any): Pro
         is_gift: false,
         is_lagoona: false,
         is_promotional: false,
-        image_url: li.sku_image || null,
+        image_url: li?.sku_image || null,
         product_id: null as string | null,
         variation_id: null as string | null,
       });
@@ -725,171 +756,274 @@ export async function upsertTikTokOrder(supabase: any, config: any, o: any): Pro
     }
   }
 
-  const subtotal = Number(items.reduce((s, i) => s + Number(i.total || 0), 0).toFixed(2));
-  const total = Number(o.payment?.total_amount ?? 0) || subtotal;
+  const subtotal = Number(items.reduce((s, i) => s + toFiniteNumber(i.total, 0), 0).toFixed(2));
+  const total = normalizeTikTokOrderTotal(o?.payment?.total_amount, subtotal);
   const discountAmount = Math.max(0, Number((subtotal - total).toFixed(2)));
-  const buyerName = o.recipient_address?.name || o.buyer_email || "Cliente TikTok Shop";
-  const totalQty = items.reduce((s, i) => s + Number(i.quantity || 1), 0);
-  const createdIso = o.create_time
-    ? new Date(Number(o.create_time) * 1000).toISOString()
-    : new Date().toISOString();
+  const buyerName =
+    String(o?.recipient_address?.name || "").trim() ||
+    String(o?.buyer_email || "").trim() ||
+    "Cliente TikTok Shop";
+  const totalQty = items.reduce((s, i) => s + Math.max(1, toFiniteNumber(i.quantity, 1)), 0);
+  const createdIso = parseTikTokTimestamp(o?.create_time);
+  const stockDecision = shouldDeductStockForTikTokOrder(createdIso, config?.stock_deduction_enabled_at ?? null);
 
   const { data: existing } = await supabase
     .from("tiktok_order_mappings")
-    .select("id, pos_sale_id, order_id, tiktok_status, local_status, stock_deducted, stock_restored")
+    .select("id, pos_sale_id, order_id, tiktok_status, local_status, stock_deducted, stock_restored, sync_status, sync_error, stock_deduction_skipped_reason")
     .eq("tiktok_order_id", tiktokOrderId)
     .maybeSingle();
 
-  // Existing order path
-  if (existing) {
-    let changed = existing.tiktok_status !== tiktokStatus || existing.local_status !== localStatus;
-    let posSaleId = existing.pos_sale_id;
-    let stockDeducted = !!existing.stock_deducted;
-    let stockRestored = !!existing.stock_restored;
+  const itemSummary = items.map((i) => ({
+    name: i.name,
+    sku: i.sku,
+    quantity: i.quantity,
+    unit_price: i.unit_price,
+    total: i.total,
+    linked: Boolean(i.product_id),
+  }));
 
-    // Transitioned from UNPAID -> paid: create pos_sales and deduct Online stock
-    if (isPaidActive && !posSaleId) {
-      const adminUserId = await getSystemAdminUserId(supabase);
-      const { data: newSale, error: saleErr } = await supabase
-        .from("pos_sales")
-        .insert({
-          local_id: crypto.randomUUID(),
-          user_id: adminUserId,
-          store_id: salesStoreId,
-          customer_name: buyerName,
-          items,
-          subtotal: subtotal || total,
-          discount_amount: discountAmount,
-          total,
-          payment_method: "TikTok Shop",
-          payment_details: {
-            source: "tiktok_shop",
-            tiktok_order_id: tiktokOrderId,
-            tiktok_status: tiktokStatus,
-            tracking_number: o.tracking_number || null,
-          },
-          status: "completed",
-          sale_type: "varejo",
-          notes: `Pedido TikTok Shop #${tiktokOrderId}`,
-          dedup_hash: `tiktok:${tiktokOrderId}`,
-          created_at: createdIso,
-        })
-        .select("id")
-        .single();
-      if (saleErr) throw saleErr;
-      posSaleId = newSale.id;
-      changed = true;
+  const recordOrderFailure = async (errMsg: string) => {
+    const payload = {
+      tiktok_order_id: tiktokOrderId,
+      pos_sale_id: existing?.pos_sale_id ?? null,
+      tiktok_status: tiktokStatus,
+      local_status: localStatus,
+      total,
+      buyer_name: buyerName,
+      items_count: totalQty,
+      stock_deducted: existing ? !!existing.stock_deducted : false,
+      stock_restored: existing ? !!existing.stock_restored : false,
+      sync_status: "error",
+      sync_error: errMsg.slice(0, 1000),
+      tiktok_created_at: createdIso,
+      stock_deduction_skipped_reason: stockDecision.reason,
+      raw_payload: o,
+    };
+    await supabase
+      .from("tiktok_order_mappings")
+      .upsert(payload, { onConflict: "tiktok_order_id", ignoreDuplicates: false });
+  };
 
-      if (!stockDeducted) {
-        await adjustStoreStock(supabase, stockStoreId, items, "deduct");
-        stockDeducted = true;
-      }
-    }
-
-    // Transitioned to CANCELLED: cancel pos_sale and restore Online stock once
-    if (isCancelled) {
-      if (posSaleId) {
-        await supabase
-          .from("pos_sales")
-          .update({
-            status: "cancelled",
-            cancelled_at: new Date().toISOString(),
-            cancel_reason: `Cancelado no TikTok Shop (${o.cancel_reason || tiktokStatus})`,
-          })
-          .eq("id", posSaleId)
-          .neq("status", "cancelled");
-      }
-      if (stockDeducted && !stockRestored) {
-        await adjustStoreStock(supabase, stockStoreId, items, "restore");
-        stockRestored = true;
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      await supabase
-        .from("tiktok_order_mappings")
-        .update({
-          pos_sale_id: posSaleId,
-          tiktok_status: tiktokStatus,
-          local_status: localStatus,
-          total,
-          buyer_name: buyerName,
-          items_count: totalQty,
-          stock_deducted: stockDeducted,
-          stock_restored: stockRestored,
-          raw_payload: o,
-        })
-        .eq("id", existing.id);
-      return "updated";
-    }
-    return "unchanged";
-  }
-
-  // Brand-new order path
-  let posSaleId: string | null = null;
-  let stockDeducted = false;
-
-  if (isPaidActive) {
-    const adminUserId = await getSystemAdminUserId(supabase);
-    // Extra idempotency guard on dedup_hash in pos_sales
-    const { data: existingSale } = await supabase
+  const createPosSaleIfMissing = async (): Promise<{
+    posSaleId: string;
+    createdNow: boolean;
+    existingSaleStockDeducted: boolean;
+  }> => {
+    const { data: existingSale, error: lookupErr } = await supabase
       .from("pos_sales")
-      .select("id")
+      .select("id, payment_details")
       .eq("dedup_hash", `tiktok:${tiktokOrderId}`)
       .maybeSingle();
+    if (lookupErr) throw lookupErr;
 
     if (existingSale?.id) {
-      posSaleId = existingSale.id;
-      stockDeducted = true;
-    } else {
-      const { data: newSale, error: saleErr } = await supabase
-        .from("pos_sales")
-        .insert({
-          local_id: crypto.randomUUID(),
-          user_id: adminUserId,
-          store_id: salesStoreId,
-          customer_name: buyerName,
-          items,
-          subtotal: subtotal || total,
-          discount_amount: discountAmount,
-          total,
-          payment_method: "TikTok Shop",
-          payment_details: {
-            source: "tiktok_shop",
-            tiktok_order_id: tiktokOrderId,
-            tiktok_status: tiktokStatus,
-            tracking_number: o.tracking_number || null,
-          },
-          status: "completed",
-          sale_type: "varejo",
-          notes: `Pedido TikTok Shop #${tiktokOrderId}`,
-          dedup_hash: `tiktok:${tiktokOrderId}`,
-          created_at: createdIso,
-        })
-        .select("id")
-        .single();
-      if (saleErr) throw saleErr;
-      posSaleId = newSale.id;
-
-      await adjustStoreStock(supabase, stockStoreId, items, "deduct");
-      stockDeducted = true;
+      return {
+        posSaleId: existingSale.id,
+        createdNow: false,
+        existingSaleStockDeducted: Boolean(existingSale.payment_details?.stock_deducted),
+      };
     }
+
+    const adminUserId = await getSystemAdminUserId(supabase);
+    const { data: newSale, error: saleErr } = await supabase
+      .from("pos_sales")
+      .insert({
+        local_id: crypto.randomUUID(),
+        user_id: adminUserId,
+        seller_id: null,
+        store_id: salesStoreId,
+        customer_name: buyerName,
+        items,
+        subtotal: subtotal > 0 ? subtotal : total,
+        discount_amount: discountAmount,
+        total,
+        payment_method: "tiktok",
+        payment_details: {
+          source: "tiktok_shop",
+          channel: "tiktok",
+          tiktok_order_id: tiktokOrderId,
+          tiktok_status: tiktokStatus,
+          tracking_number: o?.tracking_number || null,
+          stock_deducted: stockDecision.shouldDeduct,
+          ...(stockDecision.reason ? { stock_deduction_skipped_reason: stockDecision.reason } : {}),
+        },
+        status: "completed",
+        sale_type: "varejo",
+        notes: `Pedido TikTok Shop #${tiktokOrderId}`,
+        dedup_hash: `tiktok:${tiktokOrderId}`,
+        created_at: createdIso,
+      })
+      .select("id")
+      .single();
+    if (saleErr) throw saleErr;
+    return { posSaleId: newSale.id, createdNow: true, existingSaleStockDeducted: false };
+  };
+
+  try {
+    // Existing order path
+    if (existing) {
+      let changed =
+        existing.tiktok_status !== tiktokStatus ||
+        existing.local_status !== localStatus ||
+        existing.sync_status === "error" ||
+        Boolean(existing.sync_error);
+      let posSaleId = existing.pos_sale_id;
+      let stockDeducted = !!existing.stock_deducted;
+      let stockRestored = !!existing.stock_restored;
+      let stockSkippedReason: string | null = existing.stock_deduction_skipped_reason ?? null;
+
+      // Transitioned from UNPAID/error -> paid: create pos_sales and deduct stock only if created after activation
+      if (isPaidActive && !posSaleId) {
+        const { posSaleId: resolvedSaleId, createdNow, existingSaleStockDeducted } = await createPosSaleIfMissing();
+        posSaleId = resolvedSaleId;
+        changed = true;
+
+        if (!stockDeducted) {
+          if (!createdNow && existingSaleStockDeducted) {
+            stockDeducted = true;
+            stockSkippedReason = null;
+          } else if (stockDecision.shouldDeduct) {
+            await adjustStoreStock(supabase, stockStoreId, items, "deduct");
+            stockDeducted = true;
+            stockSkippedReason = null;
+          } else {
+            stockSkippedReason = stockDecision.reason;
+          }
+        }
+      }
+
+      // Transitioned to CANCELLED: cancel pos_sale and restore stock only if it had been deducted
+      if (isCancelled) {
+        if (posSaleId) {
+          await supabase
+            .from("pos_sales")
+            .update({
+              status: "cancelled",
+              cancelled_at: new Date().toISOString(),
+              cancel_reason: `Cancelado no TikTok Shop (${o?.cancel_reason || tiktokStatus})`,
+            })
+            .eq("id", posSaleId)
+            .neq("status", "cancelled");
+        }
+        if (stockDeducted && !stockRestored) {
+          await adjustStoreStock(supabase, stockStoreId, items, "restore");
+          stockRestored = true;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        const { error: updErr } = await supabase
+          .from("tiktok_order_mappings")
+          .update({
+            pos_sale_id: posSaleId,
+            tiktok_status: tiktokStatus,
+            local_status: localStatus,
+            total,
+            buyer_name: buyerName,
+            items_count: totalQty,
+            stock_deducted: stockDeducted,
+            stock_restored: stockRestored,
+            sync_status: "synced",
+            sync_error: null,
+            tiktok_created_at: createdIso,
+            stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+            raw_payload: o,
+          })
+          .eq("id", existing.id);
+        if (updErr) throw updErr;
+        return {
+          outcome: "updated",
+          tiktok_order_id: tiktokOrderId,
+          tiktok_created_at: createdIso,
+          tiktok_status: tiktokStatus,
+          local_status: localStatus,
+          buyer_name: buyerName,
+          total,
+          pos_sale_id: posSaleId,
+          stock_deducted: stockDeducted,
+          stock_restored: stockRestored,
+          stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+          items: itemSummary,
+        };
+      }
+      return {
+        outcome: "unchanged",
+        tiktok_order_id: tiktokOrderId,
+        tiktok_created_at: createdIso,
+        tiktok_status: tiktokStatus,
+        local_status: localStatus,
+        buyer_name: buyerName,
+        total,
+        pos_sale_id: posSaleId,
+        stock_deducted: stockDeducted,
+        stock_restored: stockRestored,
+        stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+        items: itemSummary,
+      };
+    }
+
+    // Brand-new order path
+    let posSaleId: string | null = null;
+    let stockDeducted = false;
+    let stockSkippedReason: string | null = isPaidActive ? stockDecision.reason : null;
+
+    if (isPaidActive) {
+      const { posSaleId: resolvedSaleId, createdNow, existingSaleStockDeducted } = await createPosSaleIfMissing();
+      posSaleId = resolvedSaleId;
+
+      if (!createdNow && existingSaleStockDeducted) {
+        stockDeducted = true;
+        stockSkippedReason = null;
+      } else if (stockDecision.shouldDeduct) {
+        await adjustStoreStock(supabase, stockStoreId, items, "deduct");
+        stockDeducted = true;
+        stockSkippedReason = null;
+      } else {
+        stockDeducted = false;
+        stockSkippedReason = stockDecision.reason;
+      }
+    }
+
+    const { error: mapErr } = await supabase.from("tiktok_order_mappings").insert({
+      tiktok_order_id: tiktokOrderId,
+      pos_sale_id: posSaleId,
+      tiktok_status: tiktokStatus,
+      local_status: localStatus,
+      total,
+      buyer_name: buyerName,
+      items_count: totalQty,
+      stock_deducted: stockDeducted,
+      stock_restored: false,
+      sync_status: "synced",
+      sync_error: null,
+      tiktok_created_at: createdIso,
+      stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+      raw_payload: o,
+    });
+    if (mapErr) throw mapErr;
+
+    return {
+      outcome: "created",
+      tiktok_order_id: tiktokOrderId,
+      tiktok_created_at: createdIso,
+      tiktok_status: tiktokStatus,
+      local_status: localStatus,
+      buyer_name: buyerName,
+      total,
+      pos_sale_id: posSaleId,
+      stock_deducted: stockDeducted,
+      stock_restored: false,
+      stock_deduction_skipped_reason: stockDeducted ? null : stockSkippedReason,
+      items: itemSummary,
+    };
+  } catch (err) {
+    const errMsg = String((err as any)?.message || err);
+    try {
+      await recordOrderFailure(errMsg);
+    } catch (recErr) {
+      console.error("Failed to persist tiktok_order_mappings error state:", recErr);
+    }
+    throw new Error(errMsg);
   }
-
-  const { error: mapErr } = await supabase.from("tiktok_order_mappings").insert({
-    tiktok_order_id: tiktokOrderId,
-    pos_sale_id: posSaleId,
-    tiktok_status: tiktokStatus,
-    local_status: localStatus,
-    total,
-    buyer_name: buyerName,
-    items_count: totalQty,
-    stock_deducted: stockDeducted,
-    stock_restored: false,
-    raw_payload: o,
-  });
-  if (mapErr) throw mapErr;
-
-  return "created";
 }

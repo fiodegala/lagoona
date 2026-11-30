@@ -20,6 +20,7 @@ export interface TikTokConfig {
   default_save_mode: 'LISTING' | 'DRAFT';
   last_sync_at: string | null;
   last_order_sync_at: string | null;
+  stock_deduction_enabled_at?: string | null;
 }
 
 export interface TikTokSyncLog {
@@ -30,6 +31,7 @@ export interface TikTokSyncLog {
   items_processed: number;
   items_failed: number;
   message: string | null;
+  details?: { errors?: string[]; [key: string]: unknown } | null;
   created_at: string;
 }
 
@@ -67,6 +69,10 @@ export interface TikTokOrderMapping {
   total: number | null;
   stock_deducted: boolean;
   stock_restored: boolean;
+  sync_status?: string;
+  sync_error?: string | null;
+  tiktok_created_at?: string | null;
+  stock_deduction_skipped_reason?: string | null;
   created_at: string;
 }
 
@@ -224,7 +230,12 @@ export const tiktokService = {
   pushStock: (opts?: { only_changed?: boolean; only_errors?: boolean; mapping_ids?: string[] }) =>
     callTikTok<TikTokPushStockResult>('push-stock', opts || {}),
   pullOrders: (sinceHours = 72) =>
-    callTikTok<{ processed: number; created: number; updated: number; failed: number }>('pull-orders', { sinceHours }),
+    callTikTok<{ processed: number; created: number; updated: number; failed: number; errors?: string[] }>('pull-orders', { sinceHours }),
+  retryOrderErrors: (orderIds?: string[]) =>
+    callTikTok<{ processed: number; created: number; updated: number; failed: number; errors?: string[] }>(
+      'retry-order-errors',
+      orderIds?.length ? { order_ids: orderIds } : {},
+    ),
   getLogs: () => callTikTok<TikTokSyncLog[]>('get-logs'),
   getProductMappings: () => callTikTok<TikTokProductMapping[]>('get-product-mappings'),
   getOrderMappings: () => callTikTok<TikTokOrderMapping[]>('get-order-mappings'),

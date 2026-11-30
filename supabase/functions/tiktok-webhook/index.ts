@@ -77,7 +77,7 @@ serve(async (req) => {
         return jsonResponse({ received: true, order_id: orderId, found: false });
       }
 
-      const outcome = await upsertTikTokOrder(supabase, ctx.config, order);
+      const res = await upsertTikTokOrder(supabase, ctx.config, order);
       await supabase
         .from("tiktok_integration")
         .update({ last_order_sync_at: new Date().toISOString() })
@@ -90,10 +90,10 @@ serve(async (req) => {
         "success",
         1,
         0,
-        `Webhook pedido #${orderId} (${order.status}): ${outcome}`,
-        { order_id: orderId, status: order.status, outcome },
+        `Webhook pedido #${orderId} (${order.status}): ${res.outcome}${res.stock_deducted ? " · estoque baixado" : res.stock_deduction_skipped_reason ? ` · sem baixa (${res.stock_deduction_skipped_reason})` : ""}`,
+        { order_id: orderId, status: order.status, outcome: res.outcome, stock_deducted: res.stock_deducted },
       );
-      return jsonResponse({ received: true, order_id: orderId, outcome });
+      return jsonResponse({ received: true, order_id: orderId, outcome: res.outcome, stock_deducted: res.stock_deducted });
     }
 
     await logSync(

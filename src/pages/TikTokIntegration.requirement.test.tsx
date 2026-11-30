@@ -76,6 +76,7 @@ vi.mock('@/services/tiktokService', () => ({
     unlinkMapping: vi.fn(),
     dismissSuggestion: vi.fn(),
     smartMatch: vi.fn(),
+    retryOrderErrors: vi.fn(),
     authUrl: vi.fn(),
     authorize: vi.fn(),
     refreshToken: vi.fn(),
@@ -333,5 +334,74 @@ describe('A aba Vínculos exibe o erro exato de cada SKU com falha e permite apr
     await waitFor(() =>
       expect(tiktokService.linkMapping).toHaveBeenCalledWith('map-sug-1', 'p-slim', 'v-slim-44', true),
     );
+  });
+});
+
+describe('Erros de gravação de pedidos do TikTok Shop aparecem na aba Pedidos e no Histórico, e pedidos anteriores à ativação indicam que não baixaram estoque', () => {
+  it('Quando um pedido falha na gravação e outro é anterior à ativação, a aba Pedidos mostra o erro com botão de reprocessar e indica sem baixa de estoque', async () => {
+    vi.mocked(tiktokService.retryOrderErrors).mockResolvedValue({ processed: 1, created: 1, updated: 0, failed: 0 });
+    vi.mocked(tiktokService.getConfig).mockResolvedValue({
+      ...baseConfig,
+      is_active: true,
+      auto_sync_stock: true,
+      auto_import_orders: true,
+      stock_deduction_enabled_at: '2026-11-30T12:21:00.000Z',
+    });
+    vi.mocked(tiktokService.getOrderMappings).mockResolvedValue([
+      {
+        id: 'ord-err-1',
+        tiktok_order_id: '587333509958829064',
+        order_id: null,
+        pos_sale_id: null,
+        buyer_name: 'Cliente Teste',
+        items_count: 1,
+        tiktok_status: 'AWAITING_SHIPMENT',
+        local_status: 'confirmed',
+        total: 129.9,
+        stock_deducted: false,
+        stock_restored: false,
+        sync_status: 'error',
+        sync_error: 'new row for relation "pos_sales" violates check constraint',
+        tiktok_created_at: '2026-11-30T10:30:00.000Z',
+        stock_deduction_skipped_reason: 'Pedido anterior à ativação da integração',
+        created_at: '2026-11-30T12:25:00.000Z',
+      },
+    ]);
+    vi.mocked(tiktokService.getLogs).mockResolvedValue([
+      {
+        id: 'log-err-1',
+        sync_type: 'pull-orders',
+        direction: 'inbound',
+        status: 'error',
+        items_processed: 1,
+        items_failed: 1,
+        message: '0 pedido(s) novo(s), 0 atualizado(s), 1 falha(s)',
+        details: { errors: ['Pedido #587333509958829064: falha de gravação'] },
+        created_at: '2026-11-30T12:25:00.000Z',
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <TikTokIntegration />
+      </MemoryRouter>,
+    );
+
+    const ordersTab = await screen.findByRole('tab', { name: /Pedidos \(1\)/i });
+    fireEvent.mouseDown(ordersTab);
+    fireEvent.click(ordersTab);
+
+    expect(await screen.findByText(/^Erro na gravação$/i)).toBeInTheDocument();
+    expect(screen.getByText(/new row for relation "pos_sales" violates check constraint/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sem baixa \(Pedido anterior à ativação da integração\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Reprocessar falhas/i }));
+    await waitFor(() => expect(tiktokService.retryOrderErrors).toHaveBeenCalledTimes(1));
+
+    const logsTab = screen.getByRole('tab', { name: /Histórico \(1\)/i });
+    fireEvent.mouseDown(logsTab);
+    fireEvent.click(logsTab);
+
+    expect(await screen.findByText(/Pedido #587333509958829064: falha de gravação/i)).toBeInTheDocument();
   });
 });

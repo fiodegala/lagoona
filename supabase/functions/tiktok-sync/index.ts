@@ -1159,44 +1159,68 @@ async function flushStockQueue(supabase: any, ctx: TikTokContext) {
 
 /* ---------------------- ITEM 3: PULL ORDERS ---------------------- */
 
-async function pullOrders(supabase: any, ctx: TikTokContext, sinceHours = 72) {
-  const updateTimeGe = Math.floor(Date.now() / 1000) - sinceHours * 3600;
+async function pullOrders(
+  supabase: any,
+  ctx: TikTokContext,
+  sinceHours = 72,
+  explicitOrderIds?: string[],
+) {
   let pageToken = "";
   let created = 0;
   let updated = 0;
   let failed = 0;
   let processed = 0;
   const errors: string[] = [];
+  const ordersSummary: any[] = [];
 
-  for (let page = 0; page < 10; page++) {
-    const query: Record<string, string> = {
-      page_size: "50",
-      sort_field: "update_time",
-      sort_order: "DESC",
-    };
-    if (pageToken) query.page_token = pageToken;
-
-    const data = await tiktokRequest(ctx, "POST", "/order/202309/orders/search", {
-      query,
-      body: { update_time_ge: updateTimeGe },
-      supabase,
-    });
-
-    const orders = Array.isArray(data?.orders) ? data.orders : [];
+  const processOrderBatch = async (orders: any[]) => {
     for (const o of orders) {
       processed++;
       try {
-        const outcome = await upsertTikTokOrder(supabase, ctx.config, o);
-        if (outcome === "created") created++;
-        else if (outcome === "updated") updated++;
+        const res = await upsertTikTokOrder(supabase, ctx.config, o);
+        if (res.outcome === "created") created++;
+        else if (res.outcome === "updated") updated++;
+        ordersSummary.push(res);
       } catch (err) {
         failed++;
         errors.push(`Pedido #${o?.id}: ${String((err as Error)?.message || err)}`);
       }
     }
+  };
 
-    pageToken = (data?.next_page_token || "").trim();
-    if (!pageToken || orders.length === 0) break;
+  const cleanIds = Array.from(new Set((explicitOrderIds || []).map((id) => String(id || "").trim()).filter(Boolean)));
+  if (cleanIds.length > 0) {
+    for (let i = 0; i < cleanIds.length; i += 50) {
+      const slice = cleanIds.slice(i, i + 50);
+      const detail = await tiktokRequest(ctx, "GET", "/order/202309/orders", {
+        query: { ids: slice.join(",") },
+        supabase,
+      });
+      const orders = Array.isArray(detail?.orders) ? detail.orders : [];
+      await processOrderBatch(orders);
+    }
+  } else {
+    const updateTimeGe = Math.floor(Date.now() / 1000) - sinceHours * 3600;
+    for (let page = 0; page < 10; page++) {
+      const query: Record<string, string> = {
+        page_size: "50",
+        sort_field: "update_time",
+        sort_order: "DESC",
+      };
+      if (pageToken) query.page_token = pageToken;
+
+      const data = await tiktokRequest(ctx, "POST", "/order/202309/orders/search", {
+        query,
+        body: { update_time_ge: updateTimeGe },
+        supabase,
+      });
+
+      const orders = Array.isArray(data?.orders) ? data.orders : [];
+      await processOrderBatch(orders);
+
+      pageToken = (data?.next_page_token || "").trim();
+      if (!pageToken || orders.length === 0) break;
+    }
   }
 
   await supabase
@@ -1206,7 +1230,7 @@ async function pullOrders(supabase: any, ctx: TikTokContext, sinceHours = 72) {
 
   await logSync(
     supabase,
-    "pull-orders",
+    cleanIds.length > 0 ? "retry-orders" : "pull-orders",
     "inbound",
     failed > 0 ? (created + updated > 0 ? "partial" : "error") : "success",
     processed,
@@ -1215,7 +1239,7 @@ async function pullOrders(supabase: any, ctx: TikTokContext, sinceHours = 72) {
     errors.length ? { errors: errors.slice(0, 20) } : null,
   );
 
-  return { processed, created, updated, failed, errors: errors.slice(0, 10) };
+  return { processed, created, updated, failed, errors: errors.slice(0, 10), orders: ordersSummary };
 }
 
 /* ---------------------- UNIFIED 5-MIN CRON SYNC ---------------------- */
@@ -1318,16 +1342,24 @@ serve(async (req) => {
         const current = ctx.config;
         const salesStoreId = body.sales_store_id ?? body.store_id ?? current.sales_store_id ?? DEFAULT_TIKTOK_STORE_ID;
         const stockStoreId = body.stock_store_id ?? current.stock_store_id ?? DEFAULT_STOCK_STORE_ID;
+        const nextIsActive = body.is_active ?? current.is_active;
+        const nextAutoImport = body.auto_import_orders ?? current.auto_import_orders;
+        const stockDeductionEnabledAt =
+          body.stock_deduction_enabled_at !== undefined
+            ? body.stock_deduction_enabled_at
+            : current.stock_deduction_enabled_at ??
+              (nextIsActive && nextAutoImport ? new Date().toISOString() : null);
         const { data, error } = await supabase
           .from("tiktok_integration")
           .update({
             store_id: salesStoreId,
             sales_store_id: salesStoreId,
             stock_store_id: stockStoreId,
-            is_active: body.is_active ?? current.is_active,
+            is_active: nextIsActive,
             auto_sync_stock: body.auto_sync_stock ?? current.auto_sync_stock,
             auto_sync_price: body.auto_sync_price ?? current.auto_sync_price,
-            auto_import_orders: body.auto_import_orders ?? current.auto_import_orders,
+            auto_import_orders: nextAutoImport,
+            stock_deduction_enabled_at: stockDeductionEnabledAt,
             shop_name: body.shop_name ?? current.shop_name,
             shop_id: body.shop_id ?? current.shop_id ?? envShopId,
             default_weight_kg: body.default_weight_kg ?? current.default_weight_kg ?? 0.3,
@@ -1498,7 +1530,30 @@ serve(async (req) => {
         return jsonResponse(await flushStockQueue(supabase, ctx));
 
       case "pull-orders":
-        return jsonResponse(await pullOrders(supabase, ctx, Number(body.sinceHours) || 72));
+        return jsonResponse(
+          await pullOrders(
+            supabase,
+            ctx,
+            Number(body.sinceHours) || 72,
+            Array.isArray(body.order_ids) ? body.order_ids : undefined,
+          ),
+        );
+
+      case "retry-order-errors": {
+        let targetIds: string[] = Array.isArray(body.order_ids) ? body.order_ids : [];
+        if (targetIds.length === 0) {
+          const { data: failedRows } = await supabase
+            .from("tiktok_order_mappings")
+            .select("tiktok_order_id")
+            .eq("sync_status", "error")
+            .limit(100);
+          targetIds = (failedRows || []).map((r: any) => String(r.tiktok_order_id));
+        }
+        if (targetIds.length === 0) {
+          return jsonResponse({ processed: 0, created: 0, updated: 0, failed: 0, errors: [], orders: [] });
+        }
+        return jsonResponse(await pullOrders(supabase, ctx, 72, targetIds));
+      }
 
       case "cron-sync":
         return jsonResponse(await cronSync(supabase, ctx));

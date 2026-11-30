@@ -95,9 +95,11 @@ const PAYMENT_LABELS: Record<string, string> = {
   credit_card: 'Cartão Crédito',
   debit_card: 'Cartão Débito',
   boleto: 'Boleto',
+  cheque: 'Cheque',
   cash: 'Dinheiro',
   card: 'Cartão',
   mixed: 'Misto',
+  tiktok: 'TikTok Shop',
 };
 
 const formatCurrency = (value: number) =>

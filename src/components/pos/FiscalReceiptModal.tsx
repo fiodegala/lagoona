@@ -220,7 +220,7 @@ const FiscalReceiptModal = ({
       const items = Array.isArray(sale.items) ? sale.items : [];
       const fmt = (v: number) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       const paymentLabels: Record<string, string> = {
-        cash: 'Dinheiro', card: 'Cartão', pix: 'PIX', boleto: 'Boleto', cheque: 'Cheque', mixed: 'Misto', credit: 'Crediário',
+        cash: 'Dinheiro', card: 'Cartão', pix: 'PIX', boleto: 'Boleto', cheque: 'Cheque', mixed: 'Misto', credit: 'Crediário', tiktok: 'TikTok Shop',
       };
       const pd: any = sale.payment_details || {};
       let paymentDetail = '';

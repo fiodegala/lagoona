@@ -37,6 +37,7 @@ const paymentMethodLabels: Record<string, string> = {
   debit_card: 'Cartão de Débito',
   boleto: 'Boleto',
   bolbradesco: 'Boleto',
+  tiktok: 'TikTok Shop',
   bank_transfer: 'PIX',
 };
 

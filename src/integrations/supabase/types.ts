@@ -3449,6 +3449,7 @@ export type Database = {
           shop_id: string | null
           shop_name: string | null
           singleton_key: boolean
+          stock_deduction_enabled_at: string | null
           stock_store_id: string | null
           store_id: string | null
           updated_at: string
@@ -3472,6 +3473,7 @@ export type Database = {
           shop_id?: string | null
           shop_name?: string | null
           singleton_key?: boolean
+          stock_deduction_enabled_at?: string | null
           stock_store_id?: string | null
           store_id?: string | null
           updated_at?: string
@@ -3495,6 +3497,7 @@ export type Database = {
           shop_id?: string | null
           shop_name?: string | null
           singleton_key?: boolean
+          stock_deduction_enabled_at?: string | null
           stock_store_id?: string | null
           store_id?: string | null
           updated_at?: string
@@ -3552,7 +3555,11 @@ export type Database = {
           pos_sale_id: string | null
           raw_payload: Json | null
           stock_deducted: boolean
+          stock_deduction_skipped_reason: string | null
           stock_restored: boolean
+          sync_error: string | null
+          sync_status: string
+          tiktok_created_at: string | null
           tiktok_order_id: string
           tiktok_status: string | null
           total: number | null
@@ -3568,7 +3575,11 @@ export type Database = {
           pos_sale_id?: string | null
           raw_payload?: Json | null
           stock_deducted?: boolean
+          stock_deduction_skipped_reason?: string | null
           stock_restored?: boolean
+          sync_error?: string | null
+          sync_status?: string
+          tiktok_created_at?: string | null
           tiktok_order_id: string
           tiktok_status?: string | null
           total?: number | null
@@ -3584,7 +3595,11 @@ export type Database = {
           pos_sale_id?: string | null
           raw_payload?: Json | null
           stock_deducted?: boolean
+          stock_deduction_skipped_reason?: string | null
           stock_restored?: boolean
+          sync_error?: string | null
+          sync_status?: string
+          tiktok_created_at?: string | null
           tiktok_order_id?: string
           tiktok_status?: string | null
           total?: number | null

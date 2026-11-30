@@ -7,13 +7,13 @@ import { Separator } from '@/components/ui/separator';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
-  Banknote, CreditCard, QrCode, Split, FileText, ScrollText, Plus, Trash2, Loader2,
+  Banknote, CreditCard, QrCode, Split, FileText, ScrollText, Plus, Trash2, Loader2, ShoppingBag,
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { auditService } from '@/services/auditService';
 
-type PaymentMethod = 'cash' | 'card' | 'pix' | 'mixed' | 'boleto' | 'cheque';
+type PaymentMethod = 'cash' | 'card' | 'pix' | 'mixed' | 'boleto' | 'cheque' | 'tiktok';
 type MixedPaymentType = 'cash' | 'credit' | 'debit' | 'pix' | 'boleto' | 'cheque';
 
 interface MixedLine {
@@ -143,7 +143,13 @@ const EditPaymentMethodModal = ({ open, onOpenChange, sale, onUpdated }: EditPay
 
   const buildPayload = () => {
     const channel = existingDetails.channel; // preserve sale channel
-    const baseDetails: Record<string, any> = channel ? { channel } : {};
+    const baseDetails: Record<string, any> = {
+      ...(channel ? { channel } : {}),
+      ...(existingDetails.source ? { source: existingDetails.source } : {}),
+      ...(existingDetails.tiktok_order_id ? { tiktok_order_id: existingDetails.tiktok_order_id } : {}),
+      ...(existingDetails.tiktok_status ? { tiktok_status: existingDetails.tiktok_status } : {}),
+      ...(existingDetails.tracking_number ? { tracking_number: existingDetails.tracking_number } : {}),
+    };
 
     if (selectedMethod === 'cash') {
       const received = parseCurrency(cashReceived);
@@ -156,6 +162,9 @@ const EditPaymentMethodModal = ({ open, onOpenChange, sale, onUpdated }: EditPay
     }
     if (selectedMethod === 'pix') {
       return { payment_method: 'pix', payment_details: baseDetails, amount_received: null, change_amount: 0 };
+    }
+    if (selectedMethod === 'tiktok') {
+      return { payment_method: 'tiktok', payment_details: baseDetails, amount_received: null, change_amount: 0 };
     }
     if (selectedMethod === 'card') {
       const inst = cardType === 'credit' ? parseInt(installments) : 1;
@@ -275,6 +284,7 @@ const EditPaymentMethodModal = ({ open, onOpenChange, sale, onUpdated }: EditPay
                 { v: 'boleto', label: 'Boleto', icon: <FileText className="h-5 w-5" /> },
                 { v: 'cheque', label: 'Cheque', icon: <ScrollText className="h-5 w-5" /> },
                 { v: 'mixed', label: 'Misto', icon: <Split className="h-5 w-5" /> },
+                { v: 'tiktok', label: 'TikTok Shop', icon: <ShoppingBag className="h-5 w-5" /> },
               ] as { v: PaymentMethod; label: string; icon: React.ReactNode }[]).map((m) => (
                 <Button
                   key={m.v}

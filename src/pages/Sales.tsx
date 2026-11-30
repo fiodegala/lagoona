@@ -41,6 +41,7 @@ const paymentMethodLabels: Record<string, string> = {
   mixed: 'Misto',
   boleto: 'Boleto',
   cheque: 'Cheque',
+  tiktok: 'TikTok Shop',
 };
 
 const Sales = () => {

@@ -1,3 +1,5 @@
+import { getPaymentMethodLabel } from '@/lib/tiktokOrderRules';
+
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
@@ -73,7 +75,7 @@ const SaleCard = ({ type, sale }: SaleCardProps) => {
                   {type === 'online' ? 'Online' : 'PDV'}
                 </Badge>
                 {sale.status && <Badge variant="outline">{sale.status}</Badge>}
-                {sale.payment_method && <Badge variant="outline">{sale.payment_method}</Badge>}
+                {sale.payment_method && <Badge variant="outline">{getPaymentMethodLabel(sale.payment_method)}</Badge>}
               </div>
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Calendar className="h-3 w-3" />
