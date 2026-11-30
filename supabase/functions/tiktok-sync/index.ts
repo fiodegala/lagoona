@@ -268,11 +268,11 @@ async function loadLocalSkuLookup(supabase: any) {
   }
 
   // Load existing manual mappings so re-imports never erase manual links
-  const existingManual = new Map<string, { product_id: string; variation_id: string | null }>();
+  const existingManual = new Map<string, { product_id: string; variation_id: string | null; sync_status: string | null }>();
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from("tiktok_product_mappings")
-      .select("tiktok_product_id, tiktok_sku_id, product_id, variation_id")
+      .select("tiktok_product_id, tiktok_sku_id, product_id, variation_id, sync_status")
       .not("product_id", "is", null)
       .range(from, from + 999);
     if (error) throw error;
@@ -281,6 +281,7 @@ async function loadLocalSkuLookup(supabase: any) {
       existingManual.set(`${m.tiktok_product_id}:${m.tiktok_sku_id || ""}`, {
         product_id: m.product_id,
         variation_id: m.variation_id || null,
+        sync_status: m.sync_status || null,
       });
     }
     if (rows.length < 1000) break;
@@ -393,9 +394,20 @@ async function pullProducts(
 
         let productId: string | null = null;
         let variationId: string | null = null;
+        let preservedSyncStatus: string | null = null;
         const isDeleted = String(p.status || "").toUpperCase() === "DELETED";
 
-        if (lookupKey && !isDeleted) {
+        // Preserve existing link first so manual/approved links are never overwritten by duplicate SKUs
+        if (!isDeleted) {
+          const prev = existingManual.get(`${tiktokProductId}:${tiktokSkuId}`);
+          if (prev) {
+            productId = prev.product_id;
+            variationId = prev.variation_id;
+            preservedSyncStatus = prev.sync_status;
+          }
+        }
+
+        if (!productId && lookupKey && !isDeleted) {
           const vMatch = variationByKey.get(lookupKey);
           if (vMatch) {
             productId = vMatch.product_id;
@@ -403,15 +415,6 @@ async function pullProducts(
           } else {
             const pMatch = productByKey.get(lookupKey);
             if (pMatch) productId = pMatch.id;
-          }
-        }
-
-        // Preserve existing manual link if SKU didn't match automatically
-        if (!productId) {
-          const prev = existingManual.get(`${tiktokProductId}:${tiktokSkuId}`);
-          if (prev) {
-            productId = prev.product_id;
-            variationId = prev.variation_id;
           }
         }
 
@@ -438,7 +441,7 @@ async function pullProducts(
           tiktok_stock: skuStock,
           product_id: productId,
           variation_id: variationId,
-          sync_status: productId ? "linked" : "unmatched",
+          sync_status: productId ? (preservedSyncStatus === "synced" ? "synced" : "linked") : "unmatched",
           last_synced_at: nowIso,
         });
       }
