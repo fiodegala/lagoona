@@ -64,7 +64,7 @@ export default function ActionTags() {
       const result: ActionTaggedSale[] = [];
       for (let offset = 0; ; offset += 1000) {
         let query = supabase.from('pos_sales')
-          .select('id, action_tag_id, total, customer_id, customer_name, status, sale_type')
+          .select('id, action_tag_id, action_tag_ids, total, customer_id, customer_name, status, sale_type')
           .eq('status', 'completed').not('action_tag_id', 'is', null)
           .order('created_at', { ascending: false }).order('id').range(offset, offset + 999);
         if (scope) query = query.in('store_id', scope);

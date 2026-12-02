@@ -115,6 +115,7 @@ interface RawPOSSale {
   sale_type: string | null;
   is_campaign: boolean;
   action_tag_id: string | null;
+  action_tag_ids?: string[] | null;
   notes: string | null;
   items: { product_id?: string; name?: string; qty?: number; quantity?: number; unit_price?: number; price?: number; is_lagoona?: boolean; is_promotional?: boolean; original_price?: number; total?: number }[];
   created_at: string;
@@ -417,6 +418,7 @@ const Dashboard = () => {
         sale_type: (sale as any).sale_type || null,
         is_campaign: Boolean((sale as any).is_campaign),
         action_tag_id: sale.action_tag_id || null,
+        action_tag_ids: sale.action_tag_ids,
         notes: sale.notes || null,
         items: (sale.items as any[] || []),
         created_at: sale.created_at,

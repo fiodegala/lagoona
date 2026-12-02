@@ -84,8 +84,8 @@ beforeEach(() => {
   };
   state.sales = [{ ...baseSale }];
   state.rpc.mockReset();
-  state.rpc.mockImplementation(async (_fn: string, params: { _sale_id: string; _action_tag_id: string | null }) => {
-    state.sales = state.sales.map(s => (s.id === params._sale_id ? { ...s, action_tag_id: params._action_tag_id } : s));
+  state.rpc.mockImplementation(async (_fn: string, params: { _sale_id: string; _action_tag_ids: string[] }) => {
+    state.sales = state.sales.map(s => (s.id === params._sale_id ? { ...s, action_tag_ids: params._action_tag_ids, action_tag_id: params._action_tag_ids[0] ?? null } : s));
     return { data: null, error: null };
   });
 });
@@ -94,14 +94,13 @@ describe('É possível marcar ou alterar a etiqueta de ação em vendas já conc
   it('O vendedor marca a etiqueta Cashback em uma venda concluída quando esqueceu de marcar no PDV', async () => {
     openSalesPage();
     fireEvent.click(await screen.findByRole('button', { name: /Detalhes/i }));
-    const trigger = await screen.findByRole('combobox', { name: 'Etiqueta da ação' });
+    const trigger = await screen.findByRole('checkbox', { name: 'Cashback' });
     await waitFor(() => expect(trigger).toBeEnabled());
     fireEvent.click(trigger);
-    fireEvent.click(await screen.findByRole('option', { name: 'Cashback' }));
     await waitFor(() => {
-      expect(state.rpc).toHaveBeenCalledWith('set_pos_sale_action_tag', {
+      expect(state.rpc).toHaveBeenCalledWith('set_pos_sale_action_tags', {
         _sale_id: 'sale-completed-1',
-        _action_tag_id: 'cashback',
+        _action_tag_ids: ['cashback'],
       });
     });
   });
@@ -112,14 +111,13 @@ describe('É possível marcar ou alterar a etiqueta de ação em vendas já conc
     openSalesPage();
     expect(await screen.findByText('Cashback')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Detalhes/i }));
-    const trigger = await screen.findByRole('combobox', { name: 'Etiqueta da ação' });
+    const trigger = await screen.findByRole('checkbox', { name: 'Cashback' });
     await waitFor(() => expect(trigger).toBeEnabled());
     fireEvent.click(trigger);
-    fireEvent.click(await screen.findByRole('option', { name: 'Sem etiqueta' }));
     await waitFor(() => {
-      expect(state.rpc).toHaveBeenCalledWith('set_pos_sale_action_tag', {
+      expect(state.rpc).toHaveBeenCalledWith('set_pos_sale_action_tags', {
         _sale_id: 'sale-completed-1',
-        _action_tag_id: null,
+        _action_tag_ids: [],
       });
     });
   });
@@ -129,8 +127,18 @@ describe('É possível marcar ou alterar a etiqueta de ação em vendas já conc
     state.sales = [{ ...baseSale, id: 'sale-cancelled-1', status: 'cancelled' }];
     openSalesPage();
     fireEvent.click(await screen.findByRole('button', { name: /Detalhes/i }));
-    const trigger = await screen.findByRole('combobox', { name: 'Etiqueta da ação' });
+    const trigger = await screen.findByRole('checkbox', { name: 'Cashback' });
     expect(trigger).toBeDisabled();
     expect(state.rpc).not.toHaveBeenCalled();
+  });
+  it('O vendedor adiciona Aniversário sem remover Cashback de uma venda concluída', async () => {
+    state.sales = [{ ...baseSale, action_tag_id: 'cashback', action_tag_ids: ['cashback'] }];
+    openSalesPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Detalhes/i }));
+    expect(await screen.findByRole('checkbox', { name: 'Cashback' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Aniversário' }));
+    await waitFor(() => expect(state.rpc).toHaveBeenCalledWith('set_pos_sale_action_tags', { _sale_id: 'sale-completed-1', _action_tag_ids: ['cashback', 'birthday'] }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Aniversário' })).toBeChecked());
+    expect(screen.getByRole('checkbox', { name: 'Cashback' })).toBeChecked();
   });
 });

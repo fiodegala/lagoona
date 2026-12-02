@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import BirthdayReminders from '@/pages/BirthdayReminders';
@@ -39,9 +39,13 @@ const wrap = (ui: React.ReactNode) => {
 };
 
 beforeEach(() => {
+  // Fixtures describe November birthdays; keep their business date deterministic.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-11-25T17:46:00Z'));
   vi.clearAllMocks();
   sessionStorage.clear();
 });
+afterEach(() => vi.useRealTimers());
 
 describe('O pop-up de aniversário avisa no dia e exibe a imagem do brinde', () => {
   it('Um usuário liberado vê o aniversariante do dia com a imagem do brinde e pode marcar como enviado', async () => {
@@ -462,7 +466,7 @@ describe('Anexar a imagem do brinde cria automaticamente a mensagem de aniversá
     mockInvoke.mockResolvedValue({
       data: {
         message:
-          'Olá, {nome}! Feliz aniversário! Você ganhou um Cinto Elástico de presente da Fio de Gala. Passe na {loja} para retirar o seu!',
+          'Olá, {nome}! Feliz aniversário! Você ganhou um Cinto Elástico de presente da Fio de Gala. Retire em qualquer loja Fio de Gala até {validade}!',
       },
       error: null,
     });
@@ -485,14 +489,14 @@ describe('Anexar a imagem do brinde cria automaticamente a mensagem de aniversá
 
     expect(
       await screen.findByDisplayValue(
-        'Olá, Marcos! Feliz aniversário! Você ganhou um Cinto Elástico de presente da Fio de Gala. Passe na Bernardo Sayão para retirar o seu!',
+        'Olá, Marcos! Feliz aniversário! Você ganhou um Cinto Elástico de presente da Fio de Gala. Retire em qualquer loja Fio de Gala até 30/11/2026!',
       ),
     ).toBeInTheDocument();
 
     expect(mockSettingsUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         message_template:
-          'Olá, {nome}! Feliz aniversário! Você ganhou um Cinto Elástico de presente da Fio de Gala. Passe na {loja} para retirar o seu!',
+          'Olá, {nome}! Feliz aniversário! Você ganhou um Cinto Elástico de presente da Fio de Gala. Retire em qualquer loja Fio de Gala até {validade}!',
       }),
     );
   });

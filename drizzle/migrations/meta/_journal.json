@@ -113,6 +113,20 @@
       "when": 1796062220530,
       "tag": "0015_create_tiktok_combos",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796214982028,
+      "tag": "0016_multiple_sale_action_tags",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796215100658,
+      "tag": "0017_normalize_multiple_sale_tag_order",
+      "breakpoints": true
     }
   ]
 }

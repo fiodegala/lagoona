@@ -47,6 +47,7 @@ interface POSDraftState {
   quotePriceMode: QuotePriceMode;
   selectedSeller: Seller | null;
   selectedCustomer: Customer | null;
+  actionTagIds?: string[];
   actionTagId?: string | null;
   cartItems: CartItem[];
   generalDiscount: { type: 'percentage' | 'fixed'; value: number };
@@ -97,7 +98,7 @@ const POSPage = () => {
   const [selectedSeller, setSelectedSeller] = useState<Seller | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isCampaignCustomer, setIsCampaignCustomer] = useState(false);
-  const [actionTagId, setActionTagId] = useState<string | null>(null);
+  const [actionTagIds, setActionTagIds] = useState<string[]>([]);
 
   const [customerCreditBalance, setCustomerCreditBalance] = useState(0);
 
@@ -130,7 +131,7 @@ const POSPage = () => {
     if (state?.prefillCustomer && !prefillAppliedRef.current) {
       prefillAppliedRef.current = true;
       setSelectedCustomer(state.prefillCustomer);
-      setActionTagId(null);
+      setActionTagIds([]);
       // Reset wizard to sale-type step so user must choose the sale modality first
       setCurrentStep('sale-type');
       setSaleType('varejo');
@@ -252,7 +253,7 @@ const POSPage = () => {
       setQuotePriceMode(draft.quotePriceMode || 'varejo');
       setSelectedSeller(draft.selectedSeller ?? null);
       setSelectedCustomer(draft.selectedCustomer ?? null);
-      setActionTagId(draft.actionTagId ?? null);
+      setActionTagIds(draft.actionTagIds ?? (draft.actionTagId ? [draft.actionTagId] : []));
       setCartItems(Array.isArray(draft.cartItems) ? draft.cartItems : []);
       setGeneralDiscount(
         draft.generalDiscount?.type
@@ -277,7 +278,7 @@ const POSPage = () => {
       quotePriceMode,
       selectedSeller,
       selectedCustomer,
-      actionTagId,
+      actionTagIds,
       cartItems,
       generalDiscount,
     };
@@ -291,7 +292,7 @@ const POSPage = () => {
     quotePriceMode,
     selectedSeller,
     selectedCustomer,
-    actionTagId,
+    actionTagIds,
     cartItems,
     generalDiscount,
   ]);
@@ -759,7 +760,7 @@ const POSPage = () => {
       seller_id: selectedSeller?.user_id,
       customer_id: isColaboradorSale ? undefined : selectedCustomer?.id,
       is_campaign: isCampaignCustomer,
-      action_tag_id: actionTagId || undefined,
+      action_tag_ids: actionTagIds,
       customer_name: selectedCustomer?.name,
       customer_document: selectedCustomer?.document || undefined,
       items: cartItems.filter(i => !i.is_return).map((item) => ({
@@ -897,7 +898,7 @@ const POSPage = () => {
     setQuotePriceMode('varejo');
     setSelectedSeller(null);
     setSelectedCustomer(null);
-    setActionTagId(null);
+    setActionTagIds([]);
     setCustomerCreditBalance(0);
     setCartItems([]);
     setGeneralDiscount({ type: 'percentage', value: 0 });
@@ -1059,8 +1060,8 @@ const POSPage = () => {
               onSelectCustomer={setSelectedCustomer}
               isCampaign={isCampaignCustomer}
               onCampaignChange={setIsCampaignCustomer}
-              actionTagId={actionTagId}
-              onActionTagChange={setActionTagId}
+              actionTagIds={actionTagIds}
+              onActionTagsChange={setActionTagIds}
               saleType={saleType}
               onNext={() => setCurrentStep(isExchangeMode ? 'products' : 'products')}
               onBack={() => setCurrentStep('seller')}
@@ -1120,8 +1121,8 @@ const POSPage = () => {
 
           {currentStep === 'payment' && isQuoteMode && (
             <PaymentStep
-              actionTagId={actionTagId}
-              onActionTagChange={setActionTagId}
+              actionTagIds={actionTagIds}
+              onActionTagsChange={setActionTagIds}
               cartItems={cartItems}
               subtotal={subtotal}
               discountAmount={discountsOnly}
@@ -1140,8 +1141,8 @@ const POSPage = () => {
 
           {currentStep === 'payment' && !isQuoteMode && (
             <PaymentStep
-              actionTagId={actionTagId}
-              onActionTagChange={setActionTagId}
+              actionTagIds={actionTagIds}
+              onActionTagsChange={setActionTagIds}
               cartItems={cartItems}
               subtotal={subtotal}
               discountAmount={discountsOnly}

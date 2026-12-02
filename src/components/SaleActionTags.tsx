@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 
@@ -79,15 +79,19 @@ export function ManageSaleActionTags({ inline = false }: { inline?: boolean }) {
   </>;
 }
 
-export function SaleActionTagSelect({ value, onChange, disabled = false }: { value: string | null; onChange: (id: string | null) => void; disabled?: boolean }) {
+export function SaleActionTagSelect({ value, onChange, disabled = false }: { value: string[]; onChange: (ids: string[]) => void; disabled?: boolean }) {
   const { data: tags = [], isLoading, isError, refetch } = useSaleActionTags();
-  const available = tags.filter(tag => tag.is_active || tag.id === value);
+  const available = tags.filter(tag => tag.is_active || value.includes(tag.id));
   return <div className="space-y-2">
-    <div className="flex flex-wrap items-center justify-between gap-2"><Label htmlFor="sale-action-tag">Etiqueta da ação</Label><ManageSaleActionTags /></div>
-    <Select value={value || 'none'} onValueChange={id => onChange(id === 'none' ? null : id)} disabled={disabled || isLoading || isError}>
-      <SelectTrigger id="sale-action-tag" aria-label="Etiqueta da ação"><SelectValue placeholder="Sem etiqueta" /></SelectTrigger>
-      <SelectContent><SelectItem value="none">Sem etiqueta</SelectItem>{available.map(tag => <SelectItem key={tag.id} value={tag.id}>{tag.name}{!tag.is_active ? ' (inativa)' : ''}</SelectItem>)}</SelectContent>
-    </Select>
+    <div className="flex flex-wrap items-center justify-between gap-2"><Label htmlFor="sale-action-tag">Etiquetas da ação</Label><ManageSaleActionTags /></div>
+    <div role="group" aria-label="Etiquetas da ação" className="max-h-48 overflow-y-auto rounded-md border divide-y">
+      {available.map(tag => <label key={tag.id} className="flex items-center gap-3 px-3 py-2 cursor-pointer">
+        <Checkbox aria-label={tag.name} checked={value.includes(tag.id)} disabled={disabled || isLoading || isError}
+          onCheckedChange={checked => onChange(checked === true ? [...new Set([...value, tag.id])] : value.filter(id => id !== tag.id))} />
+        <span className="min-w-0 break-words text-sm">{tag.name}{!tag.is_active ? ' (inativa)' : ''}</span>
+      </label>)}
+      {!available.length && <p className="p-3 text-sm text-muted-foreground">{isLoading ? 'Carregando etiquetas…' : 'Nenhuma etiqueta disponível.'}</p>}
+    </div>
     {isError && <div role="alert" className="text-sm text-destructive">Não foi possível carregar as etiquetas. <Button variant="link" size="sm" onClick={() => void refetch()}>Tentar novamente</Button></div>}
   </div>;
 }

@@ -11,3 +11,6 @@
 - [x] Item 6: Segurança — manter integração, envio de estoque e importação de pedidos desligados; exibir resumo dos vínculos (batendo vs sem correspondência) antes do primeiro envio de estoque.
 - [x] Rotina única a cada 5 minutos (`cron-sync`) configurada via managed scheduling.
 - [x] Verificação final: executar `Importar produtos` na loja real, validar build, testes e navegador, commitar alterações e entregar relatório + URL do webhook.
+## Etiquetas múltiplas e aniversariantes
+- [x] Permitir várias etiquetas em cada venda, preservando histórico, seleção no PDV e resultados por ação.
+- [x] Corrigir as três falhas dos avisos de aniversariantes e verificar os requisitos.

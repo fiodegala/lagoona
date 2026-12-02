@@ -108,13 +108,13 @@ const Sales = () => {
     }
   };
 
-  const handleUpdateActionTag = async (actionTagId: string | null) => {
+  const handleUpdateActionTag = async (actionTagIds: string[]) => {
     if (!detailSale || detailSale.status !== 'completed') return;
     setIsSavingActionTag(true);
     try {
-      const { error } = await supabase.rpc('set_pos_sale_action_tag', {
+      const { error } = await supabase.rpc('set_pos_sale_action_tags', {
         _sale_id: detailSale.id,
-        _action_tag_id: actionTagId,
+        _action_tag_ids: actionTagIds,
       });
       if (error) throw error;
 
@@ -123,15 +123,15 @@ const Sales = () => {
         entity_type: 'pos_sale',
         entity_id: detailSale.id,
         details: {
-          old_action_tag_id: detailSale.action_tag_id ?? null,
-          new_action_tag_id: actionTagId,
+          old_action_tag_ids: detailSale.action_tag_ids ?? (detailSale.action_tag_id ? [detailSale.action_tag_id] : []),
+          new_action_tag_ids: actionTagIds,
         },
       });
 
-      setDetailSale((prev: any) => (prev ? { ...prev, action_tag_id: actionTagId } : prev));
+      setDetailSale((prev: any) => (prev ? { ...prev, action_tag_ids: actionTagIds, action_tag_id: actionTagIds[0] ?? null } : prev));
       queryClient.invalidateQueries({ queryKey: ['pos-sales'] });
       queryClient.invalidateQueries({ queryKey: ['action-tag-results'] });
-      toast.success(actionTagId ? 'Etiqueta da ação atualizada' : 'Etiqueta da ação removida');
+      toast.success(actionTagIds.length ? 'Etiquetas da ação atualizadas' : 'Etiquetas da ação removidas');
     } catch (e: any) {
       toast.error('Erro ao atualizar etiqueta: ' + (e.message || ''));
     } finally {
@@ -889,11 +889,11 @@ const Sales = () => {
                                 <Megaphone className="h-2.5 w-2.5" /> Campanha
                               </Badge>
                             )}
-                            {sale.action_tag_id && actionTagMap.get(sale.action_tag_id) && (
-                              <Badge variant="outline" className="text-[10px] gap-1">
-                                <Tag className="h-2.5 w-2.5" /> {actionTagMap.get(sale.action_tag_id)?.name}
+                            {(sale.action_tag_ids ?? (sale.action_tag_id ? [sale.action_tag_id] : [])).map((id: string) => actionTagMap.has(id) && (
+                              <Badge key={id} variant="outline" className="text-[10px] gap-1">
+                                <Tag className="h-2.5 w-2.5" /> {actionTagMap.get(id)?.name}
                               </Badge>
-                            )}
+                            ))}
 
                           </div>
                         </TableCell>
@@ -1023,7 +1023,7 @@ const Sales = () => {
               {/* Action tag */}
               <div className="rounded-lg border p-3 space-y-1">
                 <SaleActionTagSelect
-                  value={detailSale.action_tag_id ?? null}
+                  value={detailSale.action_tag_ids ?? (detailSale.action_tag_id ? [detailSale.action_tag_id] : [])}
                   onChange={handleUpdateActionTag}
                   disabled={isSavingActionTag || detailSale.status !== 'completed'}
                 />

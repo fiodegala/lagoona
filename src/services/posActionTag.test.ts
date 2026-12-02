@@ -29,4 +29,12 @@ describe('Persistência da etiqueta na venda e na sincronização', () => {
     await posService.createSale(sale);
     expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ action_tag_id: null }));
   });
+  it('Salva todas as etiquetas selecionadas sem duplicá-las', async () => {
+    await posService.createSale({ ...sale, action_tag_ids: ['black', 'birthday', 'black'] });
+    expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ action_tag_ids: ['black', 'birthday'], action_tag_id: 'black', total: 100 }));
+  });
+  it('Sincroniza uma venda pendente preservando as duas etiquetas', async () => {
+    await posService.syncPendingSale({ ...sale, action_tag_ids: ['black', 'birthday'] });
+    expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ action_tag_ids: ['black', 'birthday'] }));
+  });
 });

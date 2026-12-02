@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import Dashboard from './Dashboard';
 
+const state = vi.hoisted(() => ({ multi: false }));
 const auth = vi.hoisted(() => ({ user: { id: 'owner' }, profile: { full_name: 'Proprietário' }, roles: ['admin'], isAdmin: true, isManager: false, accessibleStoreIds: [], userStoreId: null, userStore: null, isLoading: false }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/components/AdminLayout', () => ({ default: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
@@ -21,7 +22,7 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: (table: str
     : table === 'pos_sales' ? [
       { ...base, id: 'sale-1', action_tag_id: 'cashback', total: 100 },
       { ...base, id: 'sale-2', action_tag_id: 'cashback', total: 200, created_at: '2020-01-01T12:00:00Z' },
-      { ...base, id: 'sale-3', action_tag_id: 'birthday', total: 80 },
+      { ...base, id: 'sale-3', action_tag_id: 'birthday', action_tag_ids: state.multi ? ['birthday', 'cashback'] : undefined, total: 80 },
       { ...base, id: 'sale-4', action_tag_id: 'cashback', total: 999, status: 'cancelled' },
       { ...base, id: 'sale-5', action_tag_id: null, total: 500 },
     ] : [];
@@ -56,5 +57,18 @@ describe('O dashboard mostra o retorno de vendas de cada ação marcada no PDV',
       expect(within(row).getAllByText('R$ 100,00')).toHaveLength(2);
       expect(within(row).queryByText('R$ 300,00')).not.toBeInTheDocument();
     });
+  });
+  it('O proprietário vê uma venda com duas etiquetas nas duas ações e uma única vez no total', async () => {
+    state.multi = true;
+    openDashboard();
+    const cashback = (await screen.findByRole('rowheader', { name: 'Cashback' })).closest('tr');
+    const birthday = screen.getByRole('rowheader', { name: 'Aniversário' }).closest('tr');
+    if (!cashback || !birthday) throw new Error('As ações precisam aparecer');
+    expect(within(cashback).getByText('R$ 380,00')).toBeInTheDocument();
+    expect(within(birthday).getAllByText('R$ 80,00')).toHaveLength(2);
+    const total = screen.getByText('Vendas com etiqueta').parentElement;
+    if (!total) throw new Error('O total precisa aparecer');
+    expect(within(total).getByText('R$ 380,00')).toBeInTheDocument();
+    state.multi = false;
   });
 });

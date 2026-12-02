@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export interface ActionTaggedSale {
-  id: string; action_tag_id: string | null; total: number; customer_id: string | null;
+  id: string; action_tag_id: string | null; action_tag_ids?: string[] | null; total: number; customer_id: string | null;
   customer_name: string | null; status: string; sale_type: string | null;
 }
 const money = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
@@ -13,12 +13,13 @@ const money = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'curren
 export default function SaleActionTagsReport({ sales, loading, cards = false }: { sales: ActionTaggedSale[]; loading: boolean; cards?: boolean }) {
   const { data: tags = [], isLoading, isError } = useSaleActionTags();
   const rows = tags.map(tag => {
-    const matching = sales.filter(sale => sale.action_tag_id === tag.id && sale.status === 'completed' && sale.sale_type !== 'brinde');
+    const matching = sales.filter(sale => (sale.action_tag_ids ?? (sale.action_tag_id ? [sale.action_tag_id] : [])).includes(tag.id) && sale.status === 'completed' && sale.sale_type !== 'brinde');
     const revenue = matching.reduce((sum, sale) => sum + Number(sale.total), 0);
     const customers = new Set(matching.map(sale => sale.customer_id || sale.customer_name).filter(Boolean)).size;
     return { ...tag, count: matching.length, revenue, customers, ticket: matching.length ? revenue / matching.length : 0 };
   }).sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
-  const total = rows.reduce((sum, row) => sum + row.revenue, 0);
+  const tagIds = new Set(tags.map(tag => tag.id));
+  const total = [...new Map(sales.map(sale => [sale.id, sale])).values()].filter(sale => sale.status === 'completed' && sale.sale_type !== 'brinde' && (sale.action_tag_ids ?? (sale.action_tag_id ? [sale.action_tag_id] : [])).some(id => tagIds.has(id))).reduce((sum, sale) => sum + Number(sale.total), 0);
   if (cards) return <section aria-label="Resultados por ação" className="space-y-6">
     {loading || isLoading ? <Skeleton className="h-28 w-full" /> : isError ? <p role="alert" className="text-destructive">Não foi possível carregar as ações.</p> : <>
       <div className="border-b pb-5"><p className="text-sm text-muted-foreground">Total vendido nas ações</p><p className="text-3xl font-bold text-primary">{money(total)}</p></div>
