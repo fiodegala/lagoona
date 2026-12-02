@@ -75,7 +75,7 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
         },
       });
       if (!result.blob) {
-        toast.error('Nenhum dos produtos escolhidos tem estoque');
+        toast.error('Nenhum dos produtos escolhidos tem a grade mínima (2 por tamanho ou 5 no total)');
         return;
       }
       const name = `CATALOGO_FDG_${(subtitle || title).toUpperCase().replace(/[^A-Z0-9À-Ú]+/gi, '_')}.pdf`;
@@ -90,7 +90,7 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
       const mb = (result.blob.size / 1024 / 1024).toFixed(1).replace('.', ',');
       toast.success(`Catálogo gerado: ${result.products} produtos, ${result.pages} páginas, ${mb} MB`);
       if (result.skippedNoStock.length > 0) {
-        toast.info(`${result.skippedNoStock.length} produto(s) sem estoque ficaram de fora`);
+        toast.info(`${result.skippedNoStock.length} produto(s) sem grade mínima ficaram de fora`);
       }
       onOpenChange(false);
     } catch (e) {
@@ -109,7 +109,7 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
         <DialogHeader>
           <DialogTitle>Gerar catálogo em PDF</DialogTitle>
           <DialogDescription>
-            Monta o catálogo com fotos, cores, tamanhos em estoque e preços de varejo e atacado. Arquivo leve, pronto para o WhatsApp.
+            Monta o catálogo com fotos, cores com grade, tamanhos e preços de varejo e atacado. Arquivo leve, pronto para o WhatsApp.
           </DialogDescription>
         </DialogHeader>
 
@@ -159,7 +159,7 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
             <label className="flex items-center justify-between gap-2">Preço de atacado <Switch checked={showWholesale} onCheckedChange={setShowWholesale} /></label>
             <label className="flex items-center justify-between gap-2">Capa <Switch checked={includeCover} onCheckedChange={setIncludeCover} /></label>
             <label className="flex items-center justify-between gap-2">Trocas + Atacado FDG <Switch checked={includeFinalPages} onCheckedChange={setIncludeFinalPages} /></label>
-            <label className="flex items-center justify-between gap-2 col-span-2">Só cores e tamanhos com estoque <Switch checked={onlyInStock} onCheckedChange={setOnlyInStock} /></label>
+            <label className="flex items-center justify-between gap-2 col-span-2"><span>Só cores com grade mínima<span className="block text-xs text-muted-foreground">2 peças em cada tamanho ou 5 no total</span></span> <Switch checked={onlyInStock} onCheckedChange={setOnlyInStock} /></label>
           </div>
 
           {busy && (

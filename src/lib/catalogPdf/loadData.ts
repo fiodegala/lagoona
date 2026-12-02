@@ -1,6 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import type { CatalogColor, CatalogProduct } from './types';
 import { resolveColorHex } from './colors';
+import { groupByColor, hasMinimumGrade, MIN_PER_SIZE } from './grade';
 
 const CHUNK = 200;
 
@@ -223,37 +224,39 @@ export async function loadCatalogProducts(
 
   for (const p of products) {
     const vars = varsByProduct.get(p.id) || [];
-    const inStock = (v: VariationRow) => (varStock.get(v.id) || 0) > 0;
     let sizes: string[] = [];
     let allSizes: string[] = [];
     const colors: CatalogColor[] = [];
 
     if (vars.length > 0) {
       allSizes = sortSizes([...new Set(vars.map((v) => varSize.get(v.id)).filter(Boolean) as string[])]);
-      const availableVars = opts.onlyInStock ? vars.filter(inStock) : vars;
-      sizes = sortSizes([...new Set(availableVars.map((v) => varSize.get(v.id)).filter(Boolean) as string[])]);
-
-      const byColor = new Map<string, CatalogColor>();
-      // first pass: colors that have stock; take image from any variation of that color
-      for (const v of availableVars) {
-        const name = varColor.get(v.id);
-        if (!name) continue;
-        const key = norm(name);
-        if (!byColor.has(key)) byColor.set(key, { name, imageUrl: null, hex: resolveColorHex(name) });
-      }
-      for (const v of vars) {
-        const name = varColor.get(v.id);
-        if (!name) continue;
-        const entry = byColor.get(norm(name));
-        if (entry && !entry.imageUrl && v.image_url) entry.imageUrl = v.image_url;
-      }
-      colors.push(...byColor.values());
-
-      if (opts.onlyInStock && availableVars.length === 0) {
+      // Preto/Preta merged; stock summed across stores and gender variants
+      const groups = groupByColor(
+        vars.map((v) => ({
+          color: varColor.get(v.id) ?? null,
+          size: varSize.get(v.id) ?? null,
+          stock: varStock.get(v.id) || 0,
+          imageUrl: v.image_url,
+        })),
+      );
+      // Minimum grade: 2+ in each size, or 5+ in total
+      const kept = opts.onlyInStock ? groups.filter(hasMinimumGrade) : groups;
+      if (opts.onlyInStock && kept.length === 0) {
         skipped.push(p.name);
         continue;
       }
-    } else if (opts.onlyInStock && (productStock.get(p.id) || 0) <= 0) {
+      const sizeSet = new Set<string>();
+      kept.forEach((g) =>
+        g.sizeStock.forEach((q, size) => {
+          if (size && (!opts.onlyInStock || q > 0)) sizeSet.add(size);
+        }),
+      );
+      sizes = sortSizes([...sizeSet]);
+      kept
+        .filter((g) => g.name)
+        .forEach((g) => colors.push({ name: titleCase(g.name), imageUrl: g.imageUrl, hex: resolveColorHex(g.name) }));
+    } else if (opts.onlyInStock && (productStock.get(p.id) || 0) < MIN_PER_SIZE) {
+      // product without variations: at least 2 pieces
       skipped.push(p.name);
       continue;
     }
