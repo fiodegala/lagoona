@@ -39,9 +39,11 @@ function chunks<T>(arr: T[], size = CHUNK): T[][] {
 // Minimal query-builder surface used here (avoids deep Supabase generics on dynamic table names)
 interface Query extends PromiseLike<{ data: unknown[] | null; error: unknown }> {
   eq(column: string, value: unknown): Query;
+  order(column: string, opts?: { ascending?: boolean }): Query;
+  range(a: number, b: number): Query;
 }
 interface DynamicClient {
-  from(table: string): { select(cols: string): { in(col: string, values: string[]): { range(a: number, b: number): Query } } };
+  from(table: string): { select(cols: string): { in(col: string, values: string[]): Query } };
 }
 
 interface ProductRow {
@@ -66,22 +68,27 @@ interface VariationRow {
 }
 
 async function inChunks<T>(table: string, select: string, column: string, ids: string[], extra?: (q: Query) => Query): Promise<T[]> {
+  // Pages must have a stable order (by id), otherwise the API can return the same row on two
+  // pages and stock gets counted twice. Rows are also de-duplicated by id as a safety net.
+  const cols = /(^|,\s*)id(\s*,|$)/.test(select) ? select : `id, ${select}`;
   const results = await Promise.all(
     chunks(ids).map(async (part) => {
-      // paginate each chunk past the 1000-row API limit
-      const rows: T[] = [];
+      const rows = new Map<string, T>();
       for (let from = 0; ; from += 1000) {
-        let q = (supabase as unknown as DynamicClient).from(table).select(select).in(column, part).range(from, from + 999);
+        let q = (supabase as unknown as DynamicClient).from(table).select(cols).in(column, part);
         if (extra) q = extra(q);
-        const { data, error } = await q;
+        const { data, error } = await q.order('id', { ascending: true }).range(from, from + 999);
         if (error) throw error;
-        rows.push(...((data || []) as T[]));
+        for (const r of (data || []) as Array<T & { id: string }>) rows.set(r.id, r);
         if (!data || data.length < 1000) break;
       }
-      return rows;
+      return [...rows.values()];
     }),
   );
-  return results.flat();
+  // the same row can't be in two chunks (chunks split the ids), but keep it unique anyway
+  const all = new Map<string, T>();
+  results.flat().forEach((r) => all.set((r as T & { id: string }).id, r));
+  return [...all.values()];
 }
 
 export type CatalogSort = 'best90' | 'bestAll' | 'category';
@@ -92,6 +99,7 @@ export type CatalogSort = 'best90' | 'bestAll' | 'category';
  */
 export async function loadSalesRanking(days: number | null): Promise<Map<string, number>> {
   const qty = new Map<string, number>();
+  const seen = new Set<string>();
   const since = days ? new Date(Date.now() - days * 86400000).toISOString() : null;
   for (let page = 0; page < 200; page++) {
     let q = supabase
@@ -99,11 +107,14 @@ export async function loadSalesRanking(days: number | null): Promise<Map<string,
       .select('id, items')
       .neq('status', 'cancelled')
       .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
       .range(page * 1000, page * 1000 + 999);
     if (since) q = q.gte('created_at', since);
     const { data, error } = await q;
     if (error) throw error;
     for (const sale of data || []) {
+      if (seen.has(sale.id)) continue;
+      seen.add(sale.id);
       const items = Array.isArray(sale.items) ? (sale.items as Array<{ product_id?: string; quantity?: number }>) : [];
       for (const it of items) {
         if (!it?.product_id) continue;
