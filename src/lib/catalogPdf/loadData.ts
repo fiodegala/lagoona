@@ -1,5 +1,6 @@
 import { supabase } from '@/integrations/supabase/client';
-import type { CatalogProduct } from './types';
+import type { CatalogColor, CatalogProduct } from './types';
+import { resolveColorHex } from './colors';
 
 const CHUNK = 200;
 
@@ -191,20 +192,20 @@ export async function loadCatalogProducts(productIds: string[], opts: { onlyInSt
     const inStock = (v: VariationRow) => (varStock.get(v.id) || 0) > 0;
     let sizes: string[] = [];
     let allSizes: string[] = [];
-    const colors: { name: string; imageUrl: string | null }[] = [];
+    const colors: CatalogColor[] = [];
 
     if (vars.length > 0) {
       allSizes = sortSizes([...new Set(vars.map((v) => varSize.get(v.id)).filter(Boolean) as string[])]);
       const availableVars = opts.onlyInStock ? vars.filter(inStock) : vars;
       sizes = sortSizes([...new Set(availableVars.map((v) => varSize.get(v.id)).filter(Boolean) as string[])]);
 
-      const byColor = new Map<string, { name: string; imageUrl: string | null }>();
+      const byColor = new Map<string, CatalogColor>();
       // first pass: colors that have stock; take image from any variation of that color
       for (const v of availableVars) {
         const name = varColor.get(v.id);
         if (!name) continue;
         const key = norm(name);
-        if (!byColor.has(key)) byColor.set(key, { name, imageUrl: null });
+        if (!byColor.has(key)) byColor.set(key, { name, imageUrl: null, hex: resolveColorHex(name) });
       }
       for (const v of vars) {
         const name = varColor.get(v.id);

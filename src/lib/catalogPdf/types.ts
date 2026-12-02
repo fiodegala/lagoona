@@ -1,6 +1,8 @@
 export interface CatalogColor {
   name: string;
   imageUrl: string | null;
+  /** Swatch used when the color has no photo. */
+  hex: string | null;
 }
 
 export interface CatalogProduct {

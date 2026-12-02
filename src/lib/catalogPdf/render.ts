@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import type { CatalogOptions, CatalogProduct, ImageProvider, PreparedImage, StaticAssets } from './types';
+import { hexToRgb, isVeryLight } from './colors';
 
 /*
  * Layout próprio seguindo a identidade visual da Fio de Gala (2024):
@@ -98,6 +99,18 @@ function addImageSafe(doc: jsPDF, img: PreparedImage | null, x: number, y: numbe
   }
   doc.addImage(img.data, img.format, x, y, w, h, undefined, 'FAST');
 }
+
+/** Runs draw() clipped to a rounded rectangle. */
+function clipRounded(doc: jsPDF, x: number, y: number, w: number, h: number, r: number, draw: () => void) {
+  doc.saveGraphicsState();
+  doc.roundedRect(x, y, w, h, r, r, null);
+  doc.clip();
+  doc.discardPath();
+  draw();
+  doc.restoreGraphicsState();
+}
+
+const RADIUS = 3;
 
 const logoH = (w: number) => w * (229 / 807);
 
@@ -199,7 +212,9 @@ async function drawCover(ctx: Ctx, products: CatalogProduct[]) {
   const w = (PW - 2 * M - gap * (n - 1)) / n;
   const h = FOOTER_Y - 34 - top;
   for (let i = 0; i < photos.length; i++) {
-    addImageSafe(doc, await ctx.images(photos[i], w, h), M + i * (w + gap), top, w, h);
+    const img = await ctx.images(photos[i], w, h);
+    const x = M + i * (w + gap);
+    clipRounded(doc, x, top, w, h, 4, () => addImageSafe(doc, img, x, top, w, h));
   }
 
   // Badge
@@ -208,7 +223,7 @@ async function drawCover(ctx: Ctx, products: CatalogProduct[]) {
   const bw = textWidth(doc, label, 1.0) + 18;
   const by = top + h + 9;
   fill(doc, STEEL);
-  doc.rect((PW - bw) / 2, by, bw, 10, 'F');
+  doc.roundedRect((PW - bw) / 2, by, bw, 10, 5, 5, 'F');
   centered(doc, label, PW / 2, by + 6.6, 1.0);
 
   font(doc, F_LIGHT, 7.5, TAUPE);
@@ -248,16 +263,35 @@ async function drawColorGrid(ctx: Ctx, colors: CatalogProduct['colors'], top: nu
     if (row.length === 0) break;
     let x = M;
     for (const c of row) {
-      fill(doc, WHITE);
-      doc.rect(x, y, grid.tileW, grid.imgH + LABEL_H, 'F');
       const img = c.imageUrl ? await ctx.images(c.imageUrl, grid.tileW, grid.imgH) : null;
-      addImageSafe(doc, img, x, y, grid.tileW, grid.imgH);
-      if (!img) {
-        font(doc, F_LIGHT, 6.5, MID);
-        centered(doc, 'FOTO EM BREVE', x + grid.tileW / 2, y + grid.imgH / 2 + 1, 0.4);
+      const cardH = grid.imgH + LABEL_H;
+      const cx = x;
+      const cy = y;
+      clipRounded(doc, cx, cy, grid.tileW, cardH, RADIUS, () => {
+        fill(doc, WHITE);
+        doc.rect(cx, cy, grid.tileW, cardH, 'F');
+        if (img) {
+          addImageSafe(doc, img, cx, cy, grid.tileW, grid.imgH);
+        } else if (c.hex) {
+          // no photo: show the color itself
+          const rgb = hexToRgb(c.hex);
+          fill(doc, rgb);
+          doc.rect(cx, cy, grid.tileW, grid.imgH, 'F');
+        } else {
+          fill(doc, LIGHT2);
+          doc.rect(cx, cy, grid.tileW, grid.imgH, 'F');
+          font(doc, F_LIGHT, 6.5, MID);
+          centered(doc, 'FOTO EM BREVE', cx + grid.tileW / 2, cy + grid.imgH / 2 + 1, 0.4);
+        }
+        fill(doc, STEEL); // accent line above the label
+        doc.rect(cx, cy + grid.imgH, grid.tileW, 0.6, 'F');
+      });
+      if (!img && c.hex && isVeryLight(hexToRgb(c.hex))) {
+        // light swatch (branco, off white): thin outline so it doesn't vanish
+        stroke(doc, LIGHT2);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(cx, cy, grid.tileW, cardH, RADIUS, RADIUS, 'S');
       }
-      fill(doc, STEEL); // accent line above the label
-      doc.rect(x, y + grid.imgH, grid.tileW, 0.6, 'F');
       const label = c.name.toUpperCase();
       font(doc, F_BOLD, 6.5, NAVY);
       const fs = fitSize(doc, label, grid.tileW - 3, 6.5, 4.5, 0.3);
@@ -349,11 +383,11 @@ async function drawProduct(ctx: Ctx, p: CatalogProduct) {
   for (const pr of prices) {
     if (pr.accent) {
       fill(doc, STEEL);
-      doc.rect(px - 3, by, pw + 6, boxH, 'F');
+      doc.roundedRect(px - 3, by, pw + 6, boxH, RADIUS + 1, RADIUS + 1, 'F');
     } else {
       stroke(doc, STEEL);
       doc.setLineWidth(0.4);
-      doc.rect(px - 3, by, pw + 6, boxH, 'S');
+      doc.roundedRect(px - 3, by, pw + 6, boxH, RADIUS + 1, RADIUS + 1, 'S');
     }
     font(doc, F_BOLD, 6.5, pr.accent ? WHITE : TAUPE);
     text(doc, pr.label, px, by + boxH * 0.32, 0.7);
