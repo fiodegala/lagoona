@@ -35,7 +35,9 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
     [products],
   );
   const now = new Date();
-  const [scope, setScope] = useState<Scope>(selectedIds.length > 0 ? 'selected' : 'catalog');
+  const [scope, setScope] = useState<Scope>(
+    selectedIds.length > 0 ? 'selected' : catalogIds.length > 0 ? 'catalog' : 'filtered',
+  );
   const [title, setTitle] = useState('Catálogo');
   const [subtitle, setSubtitle] = useState(`${MONTHS[now.getMonth()]} ${now.getFullYear()}`);
   const [showRetail, setShowRetail] = useState(true);
