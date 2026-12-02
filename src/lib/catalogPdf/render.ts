@@ -127,16 +127,40 @@ function footer(ctx: Ctx) {
   right(doc, 'FOTOS REAIS DO PRODUTO  ·  ATACADO E VAREJO', PW - M - nw - 6, y, 0.35);
 }
 
-/** Wraps a title into at most maxLines, shrinking the font. */
-function fitLines(doc: jsPDF, fontName: string, title: string, maxW: number, maxLines: number, start: number, min: number) {
-  doc.setFont(fontName, 'normal');
-  for (let size = start; size >= min; size -= 1) {
-    doc.setFontSize(size);
-    const lines: string[] = doc.splitTextToSize(title, maxW);
-    if (lines.length <= maxLines && lines.every((l) => doc.getTextWidth(l) <= maxW)) return { lines, size };
+/** Word-wraps without ever splitting a word. Returns null if a single word is wider than maxW. */
+function wrapWords(doc: jsPDF, title: string, maxW: number, cs = 0): string[] | null {
+  const words = title.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    if (textWidth(doc, w, cs) > maxW) return null;
+    const next = cur ? `${cur} ${w}` : w;
+    if (textWidth(doc, next, cs) <= maxW) cur = next;
+    else {
+      lines.push(cur);
+      cur = w;
+    }
   }
-  doc.setFontSize(min);
-  return { lines: (doc.splitTextToSize(title, maxW) as string[]).slice(0, maxLines), size: min };
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+/** Fits a title into at most maxLines, shrinking the font; words are never broken. */
+function fitLines(doc: jsPDF, fontName: string, title: string, maxW: number, maxLines: number, start: number, min: number, cs = 0) {
+  doc.setFont(fontName, 'normal');
+  for (let size = start; size >= min; size -= 0.5) {
+    doc.setFontSize(size);
+    const lines = wrapWords(doc, title, maxW, cs);
+    if (lines && lines.length <= maxLines) return { lines, size };
+  }
+  // Last resort (extremely long single word): smallest size that fits each word on its own line
+  for (let size = min; size >= 6; size -= 0.5) {
+    doc.setFontSize(size);
+    const lines = wrapWords(doc, title, maxW, cs);
+    if (lines) return { lines, size };
+  }
+  doc.setFontSize(6);
+  return { lines: [title], size: 6 };
 }
 
 // ---- Cover -------------------------------------------------------------------
@@ -286,7 +310,7 @@ async function drawProduct(ctx: Ctx, p: CatalogProduct) {
     y += 7;
   }
 
-  const t = fitLines(doc, F_BLACK, p.name.toUpperCase(), pw, 4, 28, 13);
+  const t = fitLines(doc, F_BLACK, p.name.toUpperCase(), pw, 4, 28, 13, 0.2);
   color(doc, WHITE);
   const lh = ptToMm(t.size) * 1.08;
   y += ptToMm(t.size) * 0.72;
