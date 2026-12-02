@@ -31,7 +31,8 @@ const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Jul
 
 export default function CatalogPdfDialog({ open, onOpenChange, products, selectedIds, filteredIds }: Props) {
   const catalogIds = useMemo(
-    () => products.filter((p) => p.is_active && p.visible_in_catalog !== false).map((p) => p.id),
+    () => // only the "Catálogo" switch matters ("Site" is the is_active flag and is independent)
+    products.filter((p) => p.visible_in_catalog !== false).map((p) => p.id),
     [products],
   );
   const now = new Date();
