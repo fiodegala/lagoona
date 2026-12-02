@@ -323,8 +323,13 @@ async function drawProduct(ctx: Ctx, p: CatalogProduct) {
 
   // Photo (right)
   const heroUrl = p.heroImageUrl ?? p.colors.find((c) => c.imageUrl)?.imageUrl ?? null;
-  const heroW = PW - PANEL_W;
-  addImageSafe(doc, heroUrl ? await ctx.images(heroUrl, heroW, HERO_H) : null, PANEL_W, 0, heroW, HERO_H);
+  // inset from the page edges with rounded corners
+  const heroX = PANEL_W + 6;
+  const heroY = 6;
+  const heroW = PW - heroX - 6;
+  const heroH = HERO_H - heroY;
+  const heroImg = heroUrl ? await ctx.images(heroUrl, heroW, heroH) : null;
+  clipRounded(doc, heroX, heroY, heroW, heroH, 6, () => addImageSafe(doc, heroImg, heroX, heroY, heroW, heroH));
 
   // Navy panel (left)
   fill(doc, NAVY);
