@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Progress } from '@/components/ui/progress';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { Product } from '@/services/products';
 
 type Scope = 'catalog' | 'selected' | 'filtered';
@@ -46,6 +47,7 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
   const [includeCover, setIncludeCover] = useState(true);
   const [includeFinalPages, setIncludeFinalPages] = useState(true);
   const [onlyInStock, setOnlyInStock] = useState(true);
+  const [sort, setSort] = useState<'best90' | 'bestAll' | 'category'>('best90');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [pct, setPct] = useState(0);
@@ -65,6 +67,7 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
       const result = await generateCatalogPdf({
         productIds: ids,
         onlyInStock,
+        sort,
         options: { title: title.trim() || 'Catálogo', subtitle: subtitle.trim(), showRetail, showWholesale, includeCover, includeFinalPages },
         onStatus: (msg, p) => {
           setStatus(msg);
@@ -135,6 +138,20 @@ export default function CatalogPdfDialog({ open, onOpenChange, products, selecte
               <Label htmlFor="cat-sub">Subtítulo</Label>
               <Input id="cat-sub" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} />
             </div>
+          </div>
+
+          <div className="space-y-1">
+            <Label>Ordem dos produtos</Label>
+            <Select value={sort} onValueChange={(v) => setSort(v as typeof sort)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="best90">Mais vendidos primeiro (últimos 90 dias)</SelectItem>
+                <SelectItem value="bestAll">Mais vendidos primeiro (todo o período)</SelectItem>
+                <SelectItem value="category">Por categoria (calças, camisetas, camisas…)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">

@@ -83,6 +83,37 @@ async function inChunks<T>(table: string, select: string, column: string, ids: s
   return results.flat();
 }
 
+export type CatalogSort = 'best90' | 'bestAll' | 'category';
+
+/**
+ * Units sold per product, from pos_sales (PDV + TikTok Shop), ignoring cancelled sales.
+ * days = null means all time.
+ */
+export async function loadSalesRanking(days: number | null): Promise<Map<string, number>> {
+  const qty = new Map<string, number>();
+  const since = days ? new Date(Date.now() - days * 86400000).toISOString() : null;
+  for (let page = 0; page < 200; page++) {
+    let q = supabase
+      .from('pos_sales')
+      .select('id, items')
+      .neq('status', 'cancelled')
+      .order('created_at', { ascending: false })
+      .range(page * 1000, page * 1000 + 999);
+    if (since) q = q.gte('created_at', since);
+    const { data, error } = await q;
+    if (error) throw error;
+    for (const sale of data || []) {
+      const items = Array.isArray(sale.items) ? (sale.items as Array<{ product_id?: string; quantity?: number }>) : [];
+      for (const it of items) {
+        if (!it?.product_id) continue;
+        qty.set(it.product_id, (qty.get(it.product_id) || 0) + (Number(it.quantity) || 0));
+      }
+    }
+    if (!data || data.length < 1000) break;
+  }
+  return qty;
+}
+
 export interface LoadResult {
   products: CatalogProduct[];
   skippedNoStock: string[];
@@ -98,7 +129,10 @@ function categoryRank(name: string | null) {
   return 99;
 }
 
-export async function loadCatalogProducts(productIds: string[], opts: { onlyInStock: boolean }): Promise<LoadResult> {
+export async function loadCatalogProducts(
+  productIds: string[],
+  opts: { onlyInStock: boolean; sort?: CatalogSort },
+): Promise<LoadResult> {
   if (productIds.length === 0) return { products: [], skippedNoStock: [] };
 
   const products = await inChunks<ProductRow>(
@@ -243,12 +277,37 @@ export async function loadCatalogProducts(productIds: string[], opts: { onlyInSt
     });
   }
 
-  out.sort((a, b) => {
+  const byCategory = (a: CatalogProduct, b: CatalogProduct) => {
     const ra = categoryRank(a.categoryName);
     const rb = categoryRank(b.categoryName);
     if (ra !== rb) return ra - rb;
     return a.name.localeCompare(b.name, 'pt-BR');
-  });
+  };
+
+  const sort = opts.sort ?? 'best90';
+  if (sort === 'category') {
+    out.sort(byCategory);
+  } else {
+    // Best sellers first (1st = most units sold). Ties fall back to all-time sales, then category/name.
+    let main = new Map<string, number>();
+    let allTime = new Map<string, number>();
+    try {
+      [main, allTime] = await Promise.all([
+        loadSalesRanking(sort === 'best90' ? 90 : null),
+        sort === 'best90' ? loadSalesRanking(null) : Promise.resolve(new Map<string, number>()),
+      ]);
+      if (sort === 'bestAll') allTime = main;
+    } catch (e) {
+      console.error('Catalog PDF: could not load sales, using category order', e);
+    }
+    out.sort((a, b) => {
+      const d = (main.get(b.id) || 0) - (main.get(a.id) || 0);
+      if (d !== 0) return d;
+      const d2 = (allTime.get(b.id) || 0) - (allTime.get(a.id) || 0);
+      if (d2 !== 0) return d2;
+      return byCategory(a, b);
+    });
+  }
 
   return { products: out, skippedNoStock: skipped };
 }

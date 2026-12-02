@@ -1,5 +1,5 @@
 import { renderCatalog } from './render';
-import { loadCatalogProducts } from './loadData';
+import { loadCatalogProducts, type CatalogSort } from './loadData';
 import type { CatalogOptions, ImageProvider, PreparedImage, StaticAssets } from './types';
 
 const ASSET_BASE = '/catalogo-pdf/';
@@ -119,13 +119,14 @@ export interface GenerateArgs {
   productIds: string[];
   options: CatalogOptions;
   onlyInStock: boolean;
+  sort?: CatalogSort;
   onStatus?: (msg: string, pct: number) => void;
 }
 
-export async function generateCatalogPdf({ productIds, options, onlyInStock, onStatus }: GenerateArgs) {
-  onStatus?.('Buscando produtos, cores e estoque…', 5);
+export async function generateCatalogPdf({ productIds, options, onlyInStock, sort, onStatus }: GenerateArgs) {
+  onStatus?.(sort === 'category' ? 'Buscando produtos, cores e estoque…' : 'Buscando produtos, estoque e ranking de vendas…', 5);
   const [{ products, skippedNoStock }, assets] = await Promise.all([
-    loadCatalogProducts(productIds, { onlyInStock }),
+    loadCatalogProducts(productIds, { onlyInStock, sort }),
     loadStaticAssets(),
   ]);
   if (products.length === 0) {
