@@ -1,0 +1,253 @@
+import { supabase } from '@/integrations/supabase/client';
+import type { CatalogProduct } from './types';
+
+const CHUNK = 200;
+
+const SIZE_ORDER = ['RN', 'PP', 'P', 'M', 'G', 'GG', 'XG', 'XGG', 'EG', 'EGG', 'EXG', 'G1', 'G2', 'G3', 'G4', 'G5'];
+
+export function sortSizes(sizes: string[]): string[] {
+  const rank = (s: string) => {
+    const u = s.trim().toUpperCase();
+    const i = SIZE_ORDER.indexOf(u);
+    if (i >= 0) return [0, i] as const;
+    const n = parseFloat(u.replace(',', '.'));
+    if (!Number.isNaN(n)) return [1, n] as const;
+    return [2, 0] as const;
+  };
+  return [...sizes].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra[0] !== rb[0]) return ra[0] - rb[0];
+    if (ra[1] !== rb[1]) return ra[1] - rb[1];
+    return a.localeCompare(b, 'pt-BR');
+  });
+}
+
+const norm = (s: string) =>
+  s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+
+const titleCase = (s: string) => s.trim().replace(/\s+/g, ' ');
+
+function chunks<T>(arr: T[], size = CHUNK): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+// Minimal query-builder surface used here (avoids deep Supabase generics on dynamic table names)
+interface Query extends PromiseLike<{ data: unknown[] | null; error: unknown }> {
+  eq(column: string, value: unknown): Query;
+}
+interface DynamicClient {
+  from(table: string): { select(cols: string): { in(col: string, values: string[]): { range(a: number, b: number): Query } } };
+}
+
+interface ProductRow {
+  id: string;
+  name: string;
+  barcode: string | null;
+  price: number | null;
+  wholesale_price: number | null;
+  image_url: string | null;
+  category_id: string | null;
+  metadata: Record<string, unknown> | null;
+}
+interface VariationRow {
+  id: string;
+  product_id: string;
+  image_url: string | null;
+  sku: string | null;
+  wholesale_price: number | null;
+  sort_order: number | null;
+  is_active: boolean;
+  visible_catalog: boolean | null;
+}
+
+async function inChunks<T>(table: string, select: string, column: string, ids: string[], extra?: (q: Query) => Query): Promise<T[]> {
+  const results = await Promise.all(
+    chunks(ids).map(async (part) => {
+      // paginate each chunk past the 1000-row API limit
+      const rows: T[] = [];
+      for (let from = 0; ; from += 1000) {
+        let q = (supabase as unknown as DynamicClient).from(table).select(select).in(column, part).range(from, from + 999);
+        if (extra) q = extra(q);
+        const { data, error } = await q;
+        if (error) throw error;
+        rows.push(...((data || []) as T[]));
+        if (!data || data.length < 1000) break;
+      }
+      return rows;
+    }),
+  );
+  return results.flat();
+}
+
+export interface LoadResult {
+  products: CatalogProduct[];
+  skippedNoStock: string[];
+}
+
+/** Category order used by the online catalog: calças, camisetas, camisas, shorts first. */
+function categoryRank(name: string | null) {
+  const n = norm(name || '');
+  if (n.includes('calca')) return 0;
+  if (n.includes('camiseta')) return 1;
+  if (n.includes('camisa')) return 2;
+  if (n.includes('short') || n.includes('bermuda')) return 3;
+  return 99;
+}
+
+export async function loadCatalogProducts(productIds: string[], opts: { onlyInStock: boolean }): Promise<LoadResult> {
+  if (productIds.length === 0) return { products: [], skippedNoStock: [] };
+
+  const products = await inChunks<ProductRow>(
+    'products',
+    'id, name, barcode, price, wholesale_price, image_url, category_id, metadata',
+    'id',
+    productIds,
+  );
+  const categoryIds = [...new Set(products.map((p) => p.category_id).filter(Boolean))] as string[];
+  const categories = categoryIds.length
+    ? await inChunks<{ id: string; name: string }>('categories', 'id, name', 'id', categoryIds)
+    : [];
+  const catName = new Map(categories.map((c) => [c.id, c.name]));
+
+  const variations = await inChunks<VariationRow>(
+    'product_variations',
+    'id, product_id, image_url, sku, wholesale_price, sort_order, is_active, visible_catalog',
+    'product_id',
+    productIds,
+    (q) => q.eq('is_active', true),
+  );
+  const visibleVariations = variations.filter((v) => v.visible_catalog !== false);
+  const varIds = visibleVariations.map((v) => v.id);
+
+  const varValues = varIds.length
+    ? await inChunks<{ variation_id: string; attribute_value_id: string }>(
+        'product_variation_values',
+        'variation_id, attribute_value_id',
+        'variation_id',
+        varIds,
+      )
+    : [];
+  const attrValueIds = [...new Set(varValues.map((v) => v.attribute_value_id))];
+  const attrValues = attrValueIds.length
+    ? await inChunks<{ id: string; value: string; attribute_id: string }>(
+        'product_attribute_values',
+        'id, value, attribute_id',
+        'id',
+        attrValueIds,
+      )
+    : [];
+  const attrIds = [...new Set(attrValues.map((a) => a.attribute_id))];
+  const attrs = attrIds.length
+    ? await inChunks<{ id: string; name: string }>('product_attributes', 'id, name', 'id', attrIds)
+    : [];
+  const attrKind = new Map<string, 'color' | 'size' | 'other'>();
+  attrs.forEach((a) => {
+    const n = norm(a.name);
+    attrKind.set(a.id, n.includes('cor') || n.includes('color') ? 'color' : n.includes('tamanho') || n.includes('size') || n === 'tam' ? 'size' : 'other');
+  });
+  const valueById = new Map(attrValues.map((a) => [a.id, a]));
+
+  const varColor = new Map<string, string>();
+  const varSize = new Map<string, string>();
+  varValues.forEach((vv) => {
+    const av = valueById.get(vv.attribute_value_id);
+    if (!av) return;
+    const kind = attrKind.get(av.attribute_id);
+    if (kind === 'color') varColor.set(vv.variation_id, titleCase(av.value));
+    if (kind === 'size') varSize.set(vv.variation_id, av.value.trim().toUpperCase());
+  });
+
+  // Stock = sum across all stores (same total shown in the products list)
+  const stockRows = await inChunks<{ product_id: string; variation_id: string | null; quantity: number }>(
+    'store_stock',
+    'product_id, variation_id, quantity',
+    'product_id',
+    productIds,
+  );
+  const varStock = new Map<string, number>();
+  const productStock = new Map<string, number>();
+  stockRows.forEach((r) => {
+    const q = Number(r.quantity) || 0;
+    productStock.set(r.product_id, (productStock.get(r.product_id) || 0) + Math.max(0, q));
+    if (r.variation_id) varStock.set(r.variation_id, (varStock.get(r.variation_id) || 0) + q);
+  });
+
+  const varsByProduct = new Map<string, VariationRow[]>();
+  visibleVariations
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .forEach((v) => {
+      if (!varsByProduct.has(v.product_id)) varsByProduct.set(v.product_id, []);
+      varsByProduct.get(v.product_id)!.push(v);
+    });
+
+  const out: CatalogProduct[] = [];
+  const skipped: string[] = [];
+
+  for (const p of products) {
+    const vars = varsByProduct.get(p.id) || [];
+    const inStock = (v: VariationRow) => (varStock.get(v.id) || 0) > 0;
+    let sizes: string[] = [];
+    let allSizes: string[] = [];
+    const colors: { name: string; imageUrl: string | null }[] = [];
+
+    if (vars.length > 0) {
+      allSizes = sortSizes([...new Set(vars.map((v) => varSize.get(v.id)).filter(Boolean) as string[])]);
+      const availableVars = opts.onlyInStock ? vars.filter(inStock) : vars;
+      sizes = sortSizes([...new Set(availableVars.map((v) => varSize.get(v.id)).filter(Boolean) as string[])]);
+
+      const byColor = new Map<string, { name: string; imageUrl: string | null }>();
+      // first pass: colors that have stock; take image from any variation of that color
+      for (const v of availableVars) {
+        const name = varColor.get(v.id);
+        if (!name) continue;
+        const key = norm(name);
+        if (!byColor.has(key)) byColor.set(key, { name, imageUrl: null });
+      }
+      for (const v of vars) {
+        const name = varColor.get(v.id);
+        if (!name) continue;
+        const entry = byColor.get(norm(name));
+        if (entry && !entry.imageUrl && v.image_url) entry.imageUrl = v.image_url;
+      }
+      colors.push(...byColor.values());
+
+      if (opts.onlyInStock && availableVars.length === 0) {
+        skipped.push(p.name);
+        continue;
+      }
+    } else if (opts.onlyInStock && (productStock.get(p.id) || 0) <= 0) {
+      skipped.push(p.name);
+      continue;
+    }
+
+    const varWholesale = vars.map((v) => Number(v.wholesale_price)).filter((n) => n > 0);
+    const wholesale = Number(p.wholesale_price) > 0 ? Number(p.wholesale_price) : varWholesale.length ? Math.min(...varWholesale) : null;
+    const meta = (p.metadata || {}) as Record<string, unknown>;
+    const ref = String(meta.referencia || meta.ref || p.barcode || '').trim() || null;
+
+    out.push({
+      id: p.id,
+      name: titleCase(p.name),
+      ref,
+      categoryName: p.category_id ? catName.get(p.category_id) ?? null : null,
+      retailPrice: Number(p.price) > 0 ? Number(p.price) : null,
+      wholesalePrice: wholesale,
+      heroImageUrl: p.image_url || null,
+      sizes,
+      allSizes,
+      colors,
+    });
+  }
+
+  out.sort((a, b) => {
+    const ra = categoryRank(a.categoryName);
+    const rb = categoryRank(b.categoryName);
+    if (ra !== rb) return ra - rb;
+    return a.name.localeCompare(b.name, 'pt-BR');
+  });
+
+  return { products: out, skippedNoStock: skipped };
+}

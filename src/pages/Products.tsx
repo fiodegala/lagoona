@@ -40,7 +40,7 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from '@/components/ui/pagination';
-import { Package, Plus, Trash2, Loader2, Eye, EyeOff, Filter, Search, ChevronLeft, ChevronRight, Download, FileSpreadsheet, Upload, ArrowUpDown, ArrowUp, ArrowDown, ScanBarcode } from 'lucide-react';
+import { Package, Plus, Trash2, Loader2, Eye, EyeOff, Filter, Search, ChevronLeft, ChevronRight, Download, FileSpreadsheet, Upload, ArrowUpDown, ArrowUp, ArrowDown, ScanBarcode, BookOpen } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -63,6 +63,7 @@ import {
 
 import ProductFormModal from '@/components/ProductFormModal';
 import ProductImportModal from '@/components/ProductImportModal';
+import CatalogPdfDialog from '@/components/CatalogPdfDialog';
 import ProductTableRow from '@/components/ProductTableRow';
 
 const ITEMS_PER_PAGE_OPTIONS = [10, 25, 50, 100];
@@ -77,6 +78,7 @@ const Products = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [catalogPdfOpen, setCatalogPdfOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
@@ -586,6 +588,10 @@ const Products = () => {
             <p className="text-muted-foreground mt-1">Gerencie seu catálogo de produtos</p>
           </div>
           <div className="flex items-center gap-2">
+            <Button variant="outline" className="gap-2" onClick={() => setCatalogPdfOpen(true)} disabled={products.length === 0}>
+              <BookOpen className="h-4 w-4" />
+              Catálogo PDF
+            </Button>
             {canManageProducts && (
               <Button variant="outline" className="gap-2" onClick={() => setImportOpen(true)}>
                 <Upload className="h-4 w-4" />
@@ -1005,6 +1011,15 @@ const Products = () => {
         product={editingProduct}
       />
 
+      {catalogPdfOpen && (
+        <CatalogPdfDialog
+          open={catalogPdfOpen}
+          onOpenChange={setCatalogPdfOpen}
+          products={products}
+          selectedIds={Array.from(selectedProducts)}
+          filteredIds={filteredProducts.map((p) => p.id)}
+        />
+      )}
       <ProductImportModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
