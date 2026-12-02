@@ -39,7 +39,7 @@ export interface PreparedImage {
 export type ImageProvider = (url: string, boxWmm: number, boxHmm: number) => Promise<PreparedImage | null>;
 
 export interface StaticAssets {
-  fonts: { title: string; body: string; bodyBold: string }; // base64 TTF
+  fonts: { light: string; body: string; bold: string; black: string }; // base64 Raleway TTFs
   logoNavy: PreparedImage;
   logoWhite: PreparedImage;
   finalPages: PreparedImage[];

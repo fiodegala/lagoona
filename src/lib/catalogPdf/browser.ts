@@ -24,17 +24,18 @@ let assetsPromise: Promise<StaticAssets> | null = null;
 export function loadStaticAssets(): Promise<StaticAssets> {
   if (!assetsPromise) {
     assetsPromise = (async () => {
-      const [title, body, bold, navy, white, fim1, fim2] = await Promise.all([
-        fetchBytes(ASSET_BASE + 'fonts/PlayfairDisplay-Black.ttf'),
+      const [light, body, bold, black, navy, white, fim1, fim2] = await Promise.all([
+        fetchBytes(ASSET_BASE + 'fonts/Raleway-Light.ttf'),
         fetchBytes(ASSET_BASE + 'fonts/Raleway-Medium.ttf'),
         fetchBytes(ASSET_BASE + 'fonts/Raleway-Bold.ttf'),
+        fetchBytes(ASSET_BASE + 'fonts/Raleway-ExtraBold.ttf'),
         fetchBytes(ASSET_BASE + 'logo-navy.png'),
         fetchBytes(ASSET_BASE + 'logo-white.png'),
         fetchBytes(ASSET_BASE + 'politica-de-trocas.jpg'),
         fetchBytes(ASSET_BASE + 'atacado-fdg.jpg'),
       ]);
       return {
-        fonts: { title: toBase64(title), body: toBase64(body), bodyBold: toBase64(bold) },
+        fonts: { light: toBase64(light), body: toBase64(body), bold: toBase64(bold), black: toBase64(black) },
         logoNavy: { data: navy, format: 'PNG' },
         logoWhite: { data: white, format: 'PNG' },
         finalPages: [
