@@ -29,7 +29,7 @@ export interface BlackSettings {
 }
 
 export const DEFAULT_BLACK_TEMPLATE =
-  'Olá, {nome}! Tudo bem? Aqui é da Fio de Gala 💛\nVimos que você já comprou com a gente e preparamos condições especiais de Black para você!\nSua última compra foi em {data_compra}, na loja {loja}. Fale com a gente para aproveitar as ofertas. Esperamos você!';
+  'Olá, {nome}, tudo bem? Aqui é da Fio de Gala! 💛\n\nPassando para agradecer e parabenizar você por participar e comprar na nossa live de Black! Foi uma alegria ter você com a gente.\n\nVocê acaba de ganhar um presente da Fio de Gala! 🎁\n\nMuito obrigado pela confiança e por fazer parte desse momento especial!';
 
 export type BlackPeriodKey = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'last_month' | 'custom';
 
