@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Zap, ChevronRight, Clock } from 'lucide-react';
 import BlackScriptView from '@/components/BlackScriptView';
 import { toast } from 'sonner';
-import { buildBlackScriptMessage, DEFAULT_BLACK_TEMPLATE, fetchBlackReminders, setBlackScriptStep, type BlackScriptStep } from '@/lib/black';
+import { blackStage, buildBlackScriptMessage, DEFAULT_BLACK_TEMPLATE, fetchBlackReminders, setBlackScriptStep, type BlackScriptStep } from '@/lib/black';
 
 const SNOOZE_KEY = 'black-popup-snoozed';
 
@@ -61,7 +61,7 @@ const BlackReminderPopup = () => {
 
   useEffect(() => {
     if (current) setMessage(buildBlackScriptMessage(settings, current));
-  }, [current?.customer_id, current?.stage, settings?.message_template, settings?.gift_message_template]);
+  }, [current?.customer_id, current ? blackStage(current) : null, settings?.message_template, settings?.gift_message_template]);
 
   useEffect(() => () => {
     if (localImageUrl) URL.revokeObjectURL?.(localImageUrl);

@@ -20,4 +20,5 @@
 - [x] Adicionar permissões, navegação, pop-up para destinatários e regras de acesso seguras.
 - [x] Testar o fluxo e verificar o painel no navegador.
 - [x] Organizar o script da Black em mensagem inicial, mensagem do presente após resposta e retirada, com datas e responsável por cada confirmação.
-- [ ] Configurar o texto específico da segunda mensagem — aguardando informação do presente.
+- [x] Exibir a segunda mensagem pronta para copiar assim que a primeira etapa for confirmada, mantendo a confirmação de resposta antes do envio.
+- [x] Atualizar o texto definitivo da segunda mensagem (aroma da Fio de Gala + convite secreto para a Super Live de Natal em 20/12 às 14h) no sistema e nas Regras.

@@ -30,18 +30,22 @@ export default function BlackScriptView({ onStep, giftConfigured, ...props }: Pr
       return data || [];
     },
   });
-  const blocked = stage === 2 && (!reminder.response_at || !giftConfigured);
+  const waitingResponse = stage === 2 && !reminder.response_at;
   return <div className="space-y-4">
     <ol className="grid grid-cols-3 gap-2" aria-label="Etapas da Black">
       {([1, 2, 3] as const).map((item) => <li key={item} aria-current={stage === item ? 'step' : undefined} className={stage === item ? 'border-b-2 border-primary pb-2 text-sm font-semibold text-primary' : 'border-b pb-2 text-sm text-muted-foreground'}>{BLACK_STAGE_LABELS[item]}</li>)}
     </ol>
     {reminder.collected_at && <Badge variant="secondary">Concluído · presente retirado</Badge>}
-    {stage === 2 && !reminder.response_at && <Button variant="outline" className="w-full whitespace-normal" disabled={saving} onClick={() => onStep('response')}><Check className="h-4 w-4 mr-2 shrink-0" />Cliente respondeu e autorizou</Button>}
-    {stage === 2 && !giftConfigured && <p role="status" className="text-sm text-muted-foreground">Mensagem do presente ainda não definida nas Regras.</p>}
+    {waitingResponse && <div className="space-y-1.5">
+      <Button variant="outline" className="w-full whitespace-normal" disabled={saving} onClick={() => onStep('response')}><Check className="h-4 w-4 mr-2 shrink-0" />Cliente respondeu e autorizou</Button>
+      <p className="text-xs text-muted-foreground">Quando o cliente responder, confirme acima para liberar o registro de envio da segunda mensagem.</p>
+    </div>}
+    {stage === 2 && !giftConfigured && <p role="status" className="text-xs text-muted-foreground">Usando texto provisório — você pode personalizar a mensagem definitiva em Regras.</p>}
     <BlackReminderView {...props}
-      hideMessage={stage === 3 || blocked}
-      sendDisabled={blocked || !!reminder.collected_at}
-      onMarkSent={stage === 1 ? () => onStep('initial') : stage === 2 && !blocked ? () => onStep('gift') : undefined}
+      hideMessage={stage === 3}
+      sendDisabled={waitingResponse || !!reminder.collected_at}
+      messageLabel={stage === 1 ? 'Mensagem inicial' : 'Mensagem do presente'}
+      onMarkSent={stage === 1 ? () => onStep('initial') : stage === 2 && !waitingResponse ? () => onStep('gift') : undefined}
       markSentLabel={stage === 1 ? 'Mensagem inicial enviada' : 'Mensagem do presente enviada'}
     />
     {stage === 3 && !reminder.collected_at && <Button className="w-full" disabled={saving} onClick={() => onStep('collected')}><PackageCheck className="h-4 w-4 mr-2" />Confirmar retirada do presente</Button>}

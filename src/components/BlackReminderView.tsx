@@ -24,6 +24,7 @@ interface Props {
   hideMessage?: boolean;
   sendDisabled?: boolean;
   markSentLabel?: string;
+  messageLabel?: string;
 }
 
 const BlackReminderView = ({
@@ -41,6 +42,7 @@ const BlackReminderView = ({
   hideMessage = false,
   sendDisabled = false,
   markSentLabel = 'Mensagem enviada',
+  messageLabel = 'Mensagem',
 }: Props) => {
   const waLink = whatsappLink(reminder.customer_phone, message);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -231,12 +233,12 @@ const BlackReminderView = ({
 
       {!hideMessage && <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-medium">Mensagem</p>
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={copyMessage} disabled={sendDisabled}>
+          <label htmlFor="black-reminder-message" className="text-sm font-medium">{messageLabel}</label>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={copyMessage} disabled={!message.trim()}>
             <Copy className="h-3.5 w-3.5 mr-1" /> Copiar texto
           </Button>
         </div>
-        <Textarea value={message} onChange={(event) => onMessageChange(event.target.value)} rows={6} className="text-sm" disabled={sendDisabled} />
+        <Textarea id="black-reminder-message" value={message} onChange={(event) => onMessageChange(event.target.value)} rows={6} className="text-sm" />
       </div>}
 
       {!hideMessage && <div className="flex flex-col sm:flex-row gap-2">

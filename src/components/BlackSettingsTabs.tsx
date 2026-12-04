@@ -13,6 +13,7 @@ import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   buildBlackMessage,
+  DEFAULT_BLACK_GIFT_TEMPLATE,
   DEFAULT_BLACK_TEMPLATE,
   normalizeBlackCampaignKey,
   uploadBlackImage,
@@ -116,14 +117,16 @@ export const BlackRulesTab = () => {
 
   if (isLoading) return <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin" /></div>;
 
-  const sampleMessage = buildBlackMessage(form.message_template, {
+  const sampleCustomer = {
     customer_name: 'MARIA SILVA',
     store_name: 'Bernardo Sayão',
     last_purchase_at: '2026-11-27T15:00:00-03:00',
     last_purchase_total: 299.9,
     purchase_count: 3,
     purchases_total: 749.7,
-  });
+  };
+  const sampleMessage = buildBlackMessage(form.message_template, sampleCustomer);
+  const sampleGiftMessage = buildBlackMessage(form.gift_message_template.trim() || DEFAULT_BLACK_GIFT_TEMPLATE, sampleCustomer);
 
   return (
     <Card>
@@ -187,13 +190,17 @@ export const BlackRulesTab = () => {
         <div className="space-y-1.5">
           <Label htmlFor="black-gift-message">Etapa 2 · Mensagem sobre o presente</Label>
           <Textarea id="black-gift-message" rows={7} value={form.gift_message_template} onChange={(event) => setForm({ ...form, gift_message_template: event.target.value })} />
-          {!form.gift_message_template.trim() && <p className="text-sm text-muted-foreground">Mensagem do presente ainda não definida.</p>}
+          <p className="text-xs text-muted-foreground">
+            {form.gift_message_template.trim() ? 'Campos automáticos: {nome}, {nome_completo}, {loja}, {data_compra}, {valor_compra}, {quantidade_compras}, {total_compras}' : 'Em branco: a etapa 2 mostra o texto provisório até você definir a mensagem definitiva aqui.'}
+          </p>
         </div>
 
         <div className="rounded-lg border bg-muted/40 p-3 text-sm space-y-2">
-          <p className="text-xs font-medium text-muted-foreground">Exemplo de como fica a mensagem:</p>
+          <p className="text-xs font-medium text-muted-foreground">Exemplo · Etapa 1 (mensagem inicial):</p>
           {form.image_url && <img src={form.image_url} alt="Prévia da campanha Black" className="max-h-44 rounded-md border bg-background object-contain" />}
           <p className="whitespace-pre-line">{sampleMessage}</p>
+          <p className="text-xs font-medium text-muted-foreground border-t pt-2">Exemplo · Etapa 2 (mensagem do presente):</p>
+          <p className="whitespace-pre-line">{sampleGiftMessage}</p>
         </div>
 
         <Button onClick={save} disabled={saving || uploading}>

@@ -38,6 +38,8 @@ export interface BlackSettings {
 
 export const DEFAULT_BLACK_TEMPLATE =
   'Olá, {nome}, tudo bem? Aqui é da Fio de Gala! 💛\n\nPassando para agradecer e parabenizar você por participar e comprar na nossa live de Black! Foi uma alegria ter você com a gente.\n\nVocê acaba de ganhar um presente da Fio de Gala! 🎁\n\nMuito obrigado pela confiança e por fazer parte desse momento especial!';
+export const DEFAULT_BLACK_GIFT_TEMPLATE =
+  'Olá, {nome}! 💛\n\nVocê acabou de ganhar um aroma da Fio de Gala! 🎁\n\nE não é só isso! Dia 20 de dezembro às 14 horas terá a nossa SUPER LIVE DE NATAL. Essa live será a maior live que a Fio de Gala já fez!\n\nMas eu preciso te pedir uma coisa: preciso que guarde segredo, pois só será revelado que acontecerá essa live no dia 17/12. 🤫\n\nEntão entre em nosso grupo VIP no link abaixo e já garanta a sua participação. E não conta pra ninguém, hein kkkkkk';
 
 export type BlackPeriodKey = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'last_month' | 'custom';
 
@@ -129,7 +131,7 @@ export const blackStage = (reminder: BlackReminder): 1 | 2 | 3 =>
 export const BLACK_STAGE_LABELS = { 1: '1 · Mensagem inicial', 2: '2 · Mensagem do presente', 3: '3 · Retirada do presente' } as const;
 export const buildBlackScriptMessage = (settings: Pick<BlackSettings, 'message_template' | 'gift_message_template'> | null | undefined, reminder: BlackReminder) => {
   if (blackStage(reminder) === 1) return buildBlackMessage(settings?.message_template, reminder);
-  return settings?.gift_message_template?.trim() ? buildBlackMessage(settings.gift_message_template, reminder) : '';
+  return buildBlackMessage(settings?.gift_message_template?.trim() || DEFAULT_BLACK_GIFT_TEMPLATE, reminder);
 };
 export const setBlackScriptStep = async (customerId: string, step: BlackScriptStep) => {
   const { error } = await supabase.rpc('set_black_script_step', { _customer_id: customerId, _step: step });
