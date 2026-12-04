@@ -63,6 +63,7 @@ const PdvSiteReport = lazy(() => import("./pages/PdvSiteReport"));
 const ProductCosts = lazy(() => import("./pages/ProductCosts"));
 const CashbackReminders = lazy(() => import("./pages/CashbackReminders"));
 const BirthdayReminders = lazy(() => import("./pages/BirthdayReminders"));
+const BlackReminders = lazy(() => import("./pages/BlackReminders"));
 const ActionTags = lazy(() => import("./pages/ActionTags"));
 const CustomerPurchasesByProduct = lazy(() => import("./pages/CustomerPurchasesByProduct"));
 
@@ -315,6 +316,14 @@ const App = () => (
                 element={
                   <ProtectedRoute requiredRole="admin">
                     <BirthdayReminders />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/black"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <BlackReminders />
                   </ProtectedRoute>
                 }
               />

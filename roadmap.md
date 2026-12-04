@@ -14,3 +14,8 @@
 ## Etiquetas múltiplas e aniversariantes
 - [x] Permitir várias etiquetas em cada venda, preservando histórico, seleção no PDV e resultados por ação.
 - [x] Corrigir as três falhas dos avisos de aniversariantes e verificar os requisitos.
+
+## Painel Black
+- [x] Criar avisos somente para clientes com vendas concluídas etiquetadas BLACK, com filtros, mensagem, imagem e controle de envio.
+- [x] Adicionar permissões, navegação, pop-up para destinatários e regras de acesso seguras.
+- [x] Testar o fluxo e verificar o painel no navegador.

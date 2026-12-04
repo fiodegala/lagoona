@@ -24,6 +24,7 @@ import PendingTransferModal from '@/components/PendingTransferModal';
 import AnnouncementPopup from '@/components/AnnouncementPopup';
 import CashbackReminderPopup from '@/components/CashbackReminderPopup';
 import BirthdayReminderPopup from '@/components/BirthdayReminderPopup';
+import BlackReminderPopup from '@/components/BlackReminderPopup';
 import GlobalNotificationPopups from '@/components/GlobalNotificationPopups';
 import FloatingChatWidget from '@/components/FloatingChatWidget';
 import { useChatUnread } from '@/hooks/useChatUnread';
@@ -293,6 +294,7 @@ const AdminLayout = ({ children }: AdminLayoutProps) => {
       <AnnouncementPopup />
       <CashbackReminderPopup />
       <BirthdayReminderPopup />
+      <BlackReminderPopup />
       <FloatingChatWidget />
     </div>
   );

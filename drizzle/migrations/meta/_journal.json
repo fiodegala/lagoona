@@ -127,6 +127,20 @@
       "when": 1796215100658,
       "tag": "0017_normalize_multiple_sale_tag_order",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796387237809,
+      "tag": "0018_create_black_customer_reminders",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796387432070,
+      "tag": "0019_default_black_audience_to_black_tag",
+      "breakpoints": true
     }
   ]
 }

@@ -30,6 +30,7 @@ const routeToMenuKey: Record<string, string> = {
   '/admin/database-export': 'database-export',
   '/admin/cashback': 'cashback',
   '/admin/aniversariantes': 'birthdays',
+  '/admin/black': 'black',
   '/admin/etiquetas': 'action-tags',
 };
 

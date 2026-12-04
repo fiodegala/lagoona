@@ -621,6 +621,117 @@ export type Database = {
         }
         Relationships: []
       }
+      black_reminders: {
+        Row: {
+          campaign_key: string
+          created_at: string
+          customer_id: string
+          id: string
+          sent_at: string | null
+          sent_by: string | null
+          status: string
+          store_id: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          campaign_key: string
+          created_at?: string
+          customer_id: string
+          id?: string
+          sent_at?: string | null
+          sent_by?: string | null
+          status?: string
+          store_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          campaign_key?: string
+          created_at?: string
+          customer_id?: string
+          id?: string
+          sent_at?: string | null
+          sent_by?: string | null
+          status?: string
+          store_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "black_reminders_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "black_reminders_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      black_settings: {
+        Row: {
+          audience_mode: string
+          campaign_key: string
+          campaign_name: string
+          enabled: boolean
+          id: number
+          image_url: string | null
+          message_template: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          audience_mode?: string
+          campaign_key?: string
+          campaign_name?: string
+          enabled?: boolean
+          id?: number
+          image_url?: string | null
+          message_template?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          audience_mode?: string
+          campaign_key?: string
+          campaign_name?: string
+          enabled?: boolean
+          id?: number
+          image_url?: string | null
+          message_template?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
+      black_viewers: {
+        Row: {
+          all_stores: boolean
+          store_ids: string[]
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          all_stores?: boolean
+          store_ids?: string[]
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          all_stores?: boolean
+          store_ids?: string[]
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       calendar_event_participants: {
         Row: {
           created_at: string
@@ -4448,6 +4559,10 @@ export type Database = {
         Args: { _store_id: string; _user_id: string }
         Returns: boolean
       }
+      can_view_black_store: {
+        Args: { _store_id: string; _user_id: string }
+        Returns: boolean
+      }
       can_view_cashback_store: {
         Args: { _store_id: string; _user_id: string }
         Returns: boolean
@@ -4488,6 +4603,34 @@ export type Database = {
           store_id: string
           store_name: string
           turning_age: number
+        }[]
+      }
+      get_black_reminders: {
+        Args: {
+          _date_from?: string
+          _date_to?: string
+          _limit?: number
+          _offset?: number
+          _only_popup?: boolean
+          _search?: string
+          _status?: string
+          _store_id?: string
+        }
+        Returns: {
+          campaign_key: string
+          customer_document: string
+          customer_id: string
+          customer_name: string
+          customer_phone: string
+          last_purchase_at: string
+          last_purchase_total: number
+          purchase_count: number
+          purchases_total: number
+          sent_at: string
+          sent_by: string
+          status: string
+          store_id: string
+          store_name: string
         }[]
       }
       get_product_stock: {
@@ -4539,6 +4682,10 @@ export type Database = {
       }
       set_birthday_reminder_status: {
         Args: { _customer_id: string; _status: string; _year: number }
+        Returns: undefined
+      }
+      set_black_reminder_status: {
+        Args: { _customer_id: string; _status: string }
         Returns: undefined
       }
       set_cashback_reminder_status: {
