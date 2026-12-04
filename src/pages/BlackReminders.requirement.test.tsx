@@ -126,6 +126,12 @@ describe('O script da Black segue mensagem inicial, resposta do cliente, mensage
     expect(screen.queryByRole('button', { name: 'Mensagem do presente enviada' })).not.toBeInTheDocument();
   });
   it('Na segunda etapa, a mensagem do presente já aparece para copiar antes mesmo de confirmar a resposta do cliente', async () => {
+    const oldFrom = mockFrom.getMockImplementation();
+    mockFrom.mockImplementation((table: string) => table === 'black_settings' ? {
+      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: {
+        id: 1, message_template: 'Olá, {nome}!', gift_message_template: 'Você ganhou um presente, {nome}!', image_url: null,
+      }, error: null }) }) }),
+    } : oldFrom?.(table));
     mockRpc.mockImplementation((fn: string) => {
       if (fn === 'get_black_script_reminders') return Promise.resolve({
         data: [{ ...reminder, stage: 2, sent_at: '2026-12-04T13:00:00Z', response_at: null, gift_sent_at: null }],
@@ -139,7 +145,7 @@ describe('O script da Black segue mensagem inicial, resposta do cliente, mensage
 
     expect(await screen.findByRole('button', { name: 'Cliente respondeu e autorizou' })).toBeInTheDocument();
     const textarea = screen.getByRole('textbox', { name: /mensagem/i }) as HTMLTextAreaElement;
-    expect(textarea.value).toContain('Cliente');
+    expect(textarea.value).toContain('Você ganhou um presente, Cliente');
     expect(textarea).not.toBeDisabled();
     expect(screen.getByRole('button', { name: /copiar texto/i })).not.toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Mensagem do presente enviada' })).not.toBeInTheDocument();

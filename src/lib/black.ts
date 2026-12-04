@@ -39,7 +39,7 @@ export interface BlackSettings {
 export const DEFAULT_BLACK_TEMPLATE =
   'Olá, {nome}, tudo bem? Aqui é da Fio de Gala.\n\nPassando para agradecer e parabenizar você por participar e comprar na nossa live de Black! Foi uma alegria ter você com a gente.\n\nVocê acaba de ganhar um presente da Fio de Gala!\n\nMuito obrigado pela confiança e por fazer parte desse momento especial!';
 export const DEFAULT_BLACK_GIFT_TEMPLATE =
-  'Você acabou de ganhar um aroma da Fio de Gala!\n\nE não é só isso! Dia 20 de dezembro às 14 horas terá a nossa SUPER LIVE DE NATAL. Essa live será a maior live que a Fio de Gala já fez!\n\nMas eu preciso te pedir uma coisa: preciso que guarde segredo, pois só será revelado que acontecerá essa live no dia 17/12.\n\nEntão entre em nosso grupo VIP no link abaixo e já garanta a sua participação. E não conta pra ninguém, hein kkkkkk';
+  'Você acabou de ganhar um aroma da Fio de Gala!\n\nE não é só isso! Dia 20 de dezembro às 14 horas terá a nossa SUPER LIVE DE NATAL. Essa live será a maior live que a Fio de Gala já fez!\n\nMas eu preciso te pedir uma coisa: preciso que guarde segredo, pois só será revelado que acontecerá essa live no dia 17/12.\n\nEntão entre em nosso grupo VIP no link abaixo e já garanta a sua participação. E não conta pra ninguém, hein kkkkkk\n\nhttps://chat.whatsapp.com/GBX9TVzcgQl3JxHrcb92Ls';
 
 export type BlackPeriodKey = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'last_month' | 'custom';
 
