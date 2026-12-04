@@ -13,6 +13,56 @@ beforeAll(async () => {
   db = await testDb();
 });
 
+describe('O script da Black segue mensagem inicial, resposta do cliente, mensagem do presente e retirada', () => {
+  const step = (customerId: string, action: string) => asUser(db, adminId, (tx) =>
+    tx.query('select public.set_black_script_step($1, $2)', [customerId, action]));
+  const script = (customerId: string) => asUser(db, adminId, async (tx) => {
+    const { rows } = await tx.query<{ item: { stage: number; response_at: string | null; gift_sent_at: string | null; collected_at: string | null } }>(
+      'select item from public.get_black_script_reminders(_store_id => $1) item where item->>\'customer_id\' = $2', [storeId, customerId]);
+    return rows[0]?.item;
+  });
+  it('A equipe marca a mensagem inicial como enviada e o cliente passa para a segunda etapa', async () => {
+    const customerId = await createCustomer('Cliente Inicial');
+    await createSale({ customerId, tagId: blackTagId });
+    await step(customerId, 'initial');
+    expect((await script(customerId))?.stage).toBe(2);
+  });
+  it('A equipe não pode registrar resposta sem ter enviado a mensagem inicial', async () => {
+    const customerId = await createCustomer('Cliente Sem Mensagem');
+    await createSale({ customerId, tagId: blackTagId });
+    await expect(step(customerId, 'response')).rejects.toThrow('Envie a mensagem inicial primeiro');
+  });
+  it('A equipe não pode registrar a mensagem do presente antes de confirmar a resposta do cliente', async () => {
+    const customerId = await createCustomer('Cliente Sem Resposta');
+    await createSale({ customerId, tagId: blackTagId });
+    await step(customerId, 'initial');
+    await expect(step(customerId, 'gift')).rejects.toThrow('Confirme a resposta do cliente');
+  });
+  it('A equipe envia a mensagem do presente após a resposta e o cliente passa para retirada', async () => {
+    const customerId = await createCustomer('Cliente Presente');
+    await createSale({ customerId, tagId: blackTagId });
+    await step(customerId, 'initial');
+    await step(customerId, 'response');
+    await step(customerId, 'gift');
+    expect((await script(customerId))?.stage).toBe(3);
+  });
+  it('A equipe não pode registrar retirada antes de enviar a mensagem do presente', async () => {
+    const customerId = await createCustomer('Cliente Sem Presente');
+    await createSale({ customerId, tagId: blackTagId });
+    await step(customerId, 'initial');
+    await expect(step(customerId, 'collected')).rejects.toThrow('Envie a mensagem do presente');
+  });
+  it('A equipe registra a retirada e repetir a confirmação preserva a data original', async () => {
+    const customerId = await createCustomer('Cliente Retirada');
+    await createSale({ customerId, tagId: blackTagId });
+    for (const action of ['initial', 'response', 'gift', 'collected']) await step(customerId, action);
+    const first = await script(customerId);
+    await step(customerId, 'collected');
+    expect((await script(customerId))?.collected_at).toBe(first?.collected_at);
+    expect(first?.collected_at).toBeTruthy();
+  });
+});
+
 beforeEach(async () => {
   adminId = await createUser(db, `admin-${crypto.randomUUID()}@test.dev`);
   storeId = crypto.randomUUID();

@@ -16,6 +16,13 @@ export interface BlackReminder {
   status: 'pending' | 'sent';
   sent_at: string | null;
   sent_by: string | null;
+  stage?: 1 | 2 | 3;
+  response_at?: string | null;
+  response_by?: string | null;
+  gift_sent_at?: string | null;
+  gift_sent_by?: string | null;
+  collected_at?: string | null;
+  collected_by?: string | null;
 }
 
 export interface BlackSettings {
@@ -25,6 +32,7 @@ export interface BlackSettings {
   campaign_key: string;
   audience_mode: 'all_sales' | 'black_tag';
   message_template: string;
+  gift_message_template?: string;
   image_url: string | null;
 }
 
@@ -115,13 +123,26 @@ export interface BlackReminderFilters {
   limit?: number;
 }
 
+export type BlackScriptStep = 'initial' | 'response' | 'gift' | 'collected';
+export const blackStage = (reminder: BlackReminder): 1 | 2 | 3 =>
+  reminder.stage ?? (reminder.gift_sent_at ? 3 : reminder.sent_at ? 2 : 1);
+export const BLACK_STAGE_LABELS = { 1: '1 · Mensagem inicial', 2: '2 · Mensagem do presente', 3: '3 · Retirada do presente' } as const;
+export const buildBlackScriptMessage = (settings: Pick<BlackSettings, 'message_template' | 'gift_message_template'> | null | undefined, reminder: BlackReminder) => {
+  if (blackStage(reminder) === 1) return buildBlackMessage(settings?.message_template, reminder);
+  return settings?.gift_message_template?.trim() ? buildBlackMessage(settings.gift_message_template, reminder) : '';
+};
+export const setBlackScriptStep = async (customerId: string, step: BlackScriptStep) => {
+  const { error } = await supabase.rpc('set_black_script_step', { _customer_id: customerId, _step: step });
+  if (error) throw error;
+};
+
 export const fetchBlackReminders = async (filters: BlackReminderFilters = {}): Promise<BlackReminder[]> => {
   const pageSize = filters.limit ? Math.min(1000, Math.max(1, filters.limit)) : 1000;
   const all: BlackReminder[] = [];
   let offset = 0;
 
   while (true) {
-    const { data, error } = await supabase.rpc('get_black_reminders', {
+    const { data, error } = await supabase.rpc('get_black_script_reminders', {
       _store_id: filters.storeId || null,
       _date_from: filters.dateFrom || null,
       _date_to: filters.dateTo || null,
@@ -132,7 +153,7 @@ export const fetchBlackReminders = async (filters: BlackReminderFilters = {}): P
       _offset: offset,
     });
     if (error) throw error;
-    const rows = (data || []) as BlackReminder[];
+    const rows = (data || []) as unknown as BlackReminder[];
     all.push(...rows);
     if (filters.limit || rows.length < pageSize) break;
     offset += pageSize;

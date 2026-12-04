@@ -21,6 +21,9 @@ interface Props {
   onMarkSent?: () => void;
   saving?: boolean;
   footer?: ReactNode;
+  hideMessage?: boolean;
+  sendDisabled?: boolean;
+  markSentLabel?: string;
 }
 
 const BlackReminderView = ({
@@ -35,6 +38,9 @@ const BlackReminderView = ({
   onMarkSent,
   saving,
   footer,
+  hideMessage = false,
+  sendDisabled = false,
+  markSentLabel = 'Mensagem enviada',
 }: Props) => {
   const waLink = whatsappLink(reminder.customer_phone, message);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -223,36 +229,33 @@ const BlackReminderView = ({
         </div>
       )}
 
-      <div className="space-y-1">
+      {!hideMessage && <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium">Mensagem</p>
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={copyMessage}>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={copyMessage} disabled={sendDisabled}>
             <Copy className="h-3.5 w-3.5 mr-1" /> Copiar texto
           </Button>
         </div>
-        <Textarea value={message} onChange={(event) => onMessageChange(event.target.value)} rows={6} className="text-sm" />
-      </div>
+        <Textarea value={message} onChange={(event) => onMessageChange(event.target.value)} rows={6} className="text-sm" disabled={sendDisabled} />
+      </div>}
 
-      <div className="flex flex-col sm:flex-row gap-2">
-        <Button className="flex-1" disabled={!waLink} asChild={!!waLink}>
-          {waLink ? (
+      {!hideMessage && <div className="flex flex-col sm:flex-row gap-2">
+        <Button className="flex-1" disabled={!waLink || sendDisabled} asChild={!!waLink && !sendDisabled}>
+          {waLink && !sendDisabled ? (
             <a href={waLink} target="_blank" rel="noopener noreferrer">
               <MessageCircle className="h-4 w-4 mr-2" /> Abrir WhatsApp
             </a>
           ) : (
-            <span><MessageCircle className="h-4 w-4 mr-2 inline" /> Sem WhatsApp</span>
+            <span><MessageCircle className="h-4 w-4 mr-2 inline" /> Abrir WhatsApp</span>
           )}
         </Button>
         {onMarkSent && (
-          <Button variant="secondary" className="flex-1" onClick={onMarkSent} disabled={saving}>
-            <Check className="h-4 w-4 mr-2" /> Mensagem enviada
+          <Button variant="secondary" className="flex-1" onClick={onMarkSent} disabled={saving || sendDisabled || !message.trim()}>
+            <Check className="h-4 w-4 mr-2" /> {markSentLabel}
           </Button>
         )}
-      </div>
+      </div>}
       {footer}
-      <div className="text-xs text-center text-muted-foreground">
-        O aviso continua aparecendo até alguém marcar <Badge variant="outline" className="text-[10px]">Mensagem enviada</Badge>
-      </div>
     </div>
   );
 };

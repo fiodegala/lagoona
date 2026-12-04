@@ -51,6 +51,7 @@ export const BlackRulesTab = () => {
     campaign_key: 'black-2026',
     audience_mode: 'black_tag' as 'all_sales' | 'black_tag',
     message_template: DEFAULT_BLACK_TEMPLATE,
+    gift_message_template: '',
     image_url: null as string | null,
   });
   const [saving, setSaving] = useState(false);
@@ -64,6 +65,7 @@ export const BlackRulesTab = () => {
       campaign_key: settings.campaign_key || 'black-2026',
       audience_mode: settings.audience_mode || 'all_sales',
       message_template: settings.message_template || DEFAULT_BLACK_TEMPLATE,
+      gift_message_template: settings.gift_message_template || '',
       image_url: settings.image_url || null,
     });
   }, [settings]);
@@ -97,6 +99,7 @@ export const BlackRulesTab = () => {
       campaign_key: campaignKey,
       audience_mode: form.audience_mode,
       message_template: form.message_template.trim(),
+      gift_message_template: form.gift_message_template.trim(),
       image_url: form.image_url,
       updated_at: new Date().toISOString(),
       updated_by: user?.id || null,
@@ -176,9 +179,15 @@ export const BlackRulesTab = () => {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="black-message">Mensagem do WhatsApp</Label>
+          <Label htmlFor="black-message">Etapa 1 · Mensagem inicial do WhatsApp</Label>
           <Textarea id="black-message" rows={7} value={form.message_template} onChange={(event) => setForm({ ...form, message_template: event.target.value })} />
           <p className="text-xs text-muted-foreground">Campos automáticos: {'{nome}'}, {'{nome_completo}'}, {'{loja}'}, {'{data_compra}'}, {'{valor_compra}'}, {'{quantidade_compras}'}, {'{total_compras}'}</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="black-gift-message">Etapa 2 · Mensagem sobre o presente</Label>
+          <Textarea id="black-gift-message" rows={7} value={form.gift_message_template} onChange={(event) => setForm({ ...form, gift_message_template: event.target.value })} />
+          {!form.gift_message_template.trim() && <p className="text-sm text-muted-foreground">Mensagem do presente ainda não definida.</p>}
         </div>
 
         <div className="rounded-lg border bg-muted/40 p-3 text-sm space-y-2">

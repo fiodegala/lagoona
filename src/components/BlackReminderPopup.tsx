@@ -5,9 +5,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Zap, ChevronRight, Clock } from 'lucide-react';
-import BlackReminderView from '@/components/BlackReminderView';
+import BlackScriptView from '@/components/BlackScriptView';
 import { toast } from 'sonner';
-import { buildBlackMessage, DEFAULT_BLACK_TEMPLATE, fetchBlackReminders } from '@/lib/black';
+import { buildBlackScriptMessage, DEFAULT_BLACK_TEMPLATE, fetchBlackReminders, setBlackScriptStep, type BlackScriptStep } from '@/lib/black';
 
 const SNOOZE_KEY = 'black-popup-snoozed';
 
@@ -26,7 +26,8 @@ const BlackReminderPopup = () => {
     queryKey: ['black-viewer', user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const { data, error } = await supabase.from('black_viewers').select('user_id, all_stores, store_ids').eq('user_id', user!.id).maybeSingle();
+      if (!user) return null;
+      const { data, error } = await supabase.from('black_viewers').select('user_id, all_stores, store_ids').eq('user_id', user.id).maybeSingle();
       if (error) throw error;
       return data;
     },
@@ -37,9 +38,9 @@ const BlackReminderPopup = () => {
     queryKey: ['black-template'],
     enabled: !!viewer,
     queryFn: async () => {
-      const { data, error } = await supabase.from('black_settings').select('enabled, campaign_name, message_template, image_url').eq('id', 1).maybeSingle();
+      const { data, error } = await supabase.from('black_settings').select('enabled, campaign_name, message_template, gift_message_template, image_url').eq('id', 1).maybeSingle();
       if (error) throw error;
-      return data ?? { enabled: true, campaign_name: 'Black Fio de Gala', message_template: DEFAULT_BLACK_TEMPLATE, image_url: null };
+      return data ?? { enabled: true, campaign_name: 'Black Fio de Gala', message_template: DEFAULT_BLACK_TEMPLATE, gift_message_template: '', image_url: null };
     },
   });
 
@@ -59,8 +60,8 @@ const BlackReminderPopup = () => {
   }, [queue.length, open]);
 
   useEffect(() => {
-    if (current) setMessage(buildBlackMessage(settings?.message_template, current));
-  }, [current?.customer_id, settings?.message_template]);
+    if (current) setMessage(buildBlackScriptMessage(settings, current));
+  }, [current?.customer_id, current?.stage, settings?.message_template, settings?.gift_message_template]);
 
   useEffect(() => () => {
     if (localImageUrl) URL.revokeObjectURL?.(localImageUrl);
@@ -91,16 +92,18 @@ const BlackReminderPopup = () => {
     setLocalImageRemoved(true);
   };
 
-  const markSent = async () => {
+  const markStep = async (step: BlackScriptStep) => {
     setSaving(true);
-    const { error } = await supabase.rpc('set_black_reminder_status', { _customer_id: current.customer_id, _status: 'sent' });
-    setSaving(false);
-    if (error) {
-      toast.error('Não foi possível marcar como enviada: ' + error.message);
+    try {
+      await setBlackScriptStep(current.customer_id, step);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível registrar a etapa.');
       return;
+    } finally {
+      setSaving(false);
     }
-    toast.success(`Mensagem da Black para ${current.customer_name} marcada como enviada`);
-    setDoneIds((previous) => new Set(previous).add(current.customer_id));
+    toast.success(step === 'collected' ? 'Retirada confirmada' : 'Etapa registrada');
+    if (step === 'collected') setDoneIds((previous) => new Set(previous).add(current.customer_id));
     queryClient.invalidateQueries({ queryKey: ['black-due-reminders'] });
     queryClient.invalidateQueries({ queryKey: ['black-reminders-admin'] });
   };
@@ -117,14 +120,15 @@ const BlackReminderPopup = () => {
             {queue.length > 1 ? `${Math.min(index, queue.length - 1) + 1} de ${queue.length} clientes para avisar` : '1 cliente para avisar'}
           </DialogDescription>
         </DialogHeader>
-        <BlackReminderView
+        <BlackScriptView
           reminder={current}
           message={message}
           onMessageChange={setMessage}
           imageUrl={imageUrl}
           onAttachImage={attachLocalImage}
           onRemoveImage={removeLocalImage}
-          onMarkSent={markSent}
+          onStep={(step) => void markStep(step)}
+          giftConfigured={!!settings?.gift_message_template?.trim()}
           saving={saving}
           footer={
             <div className="flex justify-between">

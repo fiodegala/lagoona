@@ -624,9 +624,15 @@ export type Database = {
       black_reminders: {
         Row: {
           campaign_key: string
+          collected_at: string | null
+          collected_by: string | null
           created_at: string
           customer_id: string
+          gift_sent_at: string | null
+          gift_sent_by: string | null
           id: string
+          response_at: string | null
+          response_by: string | null
           sent_at: string | null
           sent_by: string | null
           status: string
@@ -636,9 +642,15 @@ export type Database = {
         ComputedFields: never
         Insert: {
           campaign_key: string
+          collected_at?: string | null
+          collected_by?: string | null
           created_at?: string
           customer_id: string
+          gift_sent_at?: string | null
+          gift_sent_by?: string | null
           id?: string
+          response_at?: string | null
+          response_by?: string | null
           sent_at?: string | null
           sent_by?: string | null
           status?: string
@@ -647,9 +659,15 @@ export type Database = {
         }
         Update: {
           campaign_key?: string
+          collected_at?: string | null
+          collected_by?: string | null
           created_at?: string
           customer_id?: string
+          gift_sent_at?: string | null
+          gift_sent_by?: string | null
           id?: string
+          response_at?: string | null
+          response_by?: string | null
           sent_at?: string | null
           sent_by?: string | null
           status?: string
@@ -679,6 +697,7 @@ export type Database = {
           campaign_key: string
           campaign_name: string
           enabled: boolean
+          gift_message_template: string
           id: number
           image_url: string | null
           message_template: string
@@ -691,6 +710,7 @@ export type Database = {
           campaign_key?: string
           campaign_name?: string
           enabled?: boolean
+          gift_message_template?: string
           id?: number
           image_url?: string | null
           message_template?: string
@@ -702,6 +722,7 @@ export type Database = {
           campaign_key?: string
           campaign_name?: string
           enabled?: boolean
+          gift_message_template?: string
           id?: number
           image_url?: string | null
           message_template?: string
@@ -4633,6 +4654,19 @@ export type Database = {
           store_name: string
         }[]
       }
+      get_black_script_reminders: {
+        Args: {
+          _date_from?: string
+          _date_to?: string
+          _limit?: number
+          _offset?: number
+          _only_popup?: boolean
+          _search?: string
+          _status?: string
+          _store_id?: string
+        }
+        Returns: Json[]
+      }
       get_product_stock: {
         Args: { _product_id: string }
         Returns: {
@@ -4686,6 +4720,10 @@ export type Database = {
       }
       set_black_reminder_status: {
         Args: { _customer_id: string; _status: string }
+        Returns: undefined
+      }
+      set_black_script_step: {
+        Args: { _customer_id: string; _step: string }
         Returns: undefined
       }
       set_cashback_reminder_status: {

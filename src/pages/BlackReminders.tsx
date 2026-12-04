@@ -5,7 +5,7 @@ import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
 import AdminLayout from '@/components/AdminLayout';
-import BlackReminderView from '@/components/BlackReminderView';
+import BlackScriptView from '@/components/BlackScriptView';
 import { BlackRulesTab, BlackViewersTab, useBlackSettings, useBlackStores } from '@/components/BlackSettingsTabs';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -24,7 +24,11 @@ import { formatBRL, formatDateBR, whatsappLink } from '@/lib/cashback';
 import {
   BLACK_PERIOD_OPTIONS,
   blackPeriodRange,
-  buildBlackMessage,
+  buildBlackScriptMessage,
+  blackStage,
+  BLACK_STAGE_LABELS,
+  setBlackScriptStep,
+  type BlackScriptStep,
   fetchBlackReminders,
   saveBlackImage,
   uploadBlackImage,
@@ -32,7 +36,7 @@ import {
   type BlackReminder,
 } from '@/lib/black';
 
-const STATUS_LABEL = { pending: 'Pendente', sent: 'Enviado' } as const;
+const STATUS_LABEL = { pending: 'Em andamento', sent: 'Concluído' } as const;
 
 const RemindersTab = () => {
   const queryClient = useQueryClient();
@@ -41,7 +45,7 @@ const RemindersTab = () => {
     queryKey: ['black-viewer', user?.id],
     enabled: !!user && !isAdmin,
     queryFn: async () => {
-      const { data, error } = await supabase.from('black_viewers').select('user_id, all_stores, store_ids').eq('user_id', user!.id).maybeSingle();
+      const { data, error } = await supabase.from('black_viewers').select('user_id, all_stores, store_ids').eq('user_id', user?.id || '').maybeSingle();
       if (error) throw error;
       return data;
     },
@@ -50,6 +54,7 @@ const RemindersTab = () => {
   const { data: stores = [] } = useBlackStores();
   const { data: settings } = useBlackSettings();
   const [status, setStatus] = useState<'pending' | 'sent' | 'all'>('pending');
+  const [stageFilter, setStageFilter] = useState('all');
   const [storeId, setStoreId] = useState('all');
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState<BlackPeriodKey>('all');
@@ -81,6 +86,16 @@ const RemindersTab = () => {
       dateTo: range.to || undefined,
     }),
   });
+
+  const visibleReminders = reminders.filter((reminder) => stageFilter === 'all' || String(blackStage(reminder)) === stageFilter);
+  useEffect(() => {
+    if (!preview) return;
+    const latest = reminders.find((reminder) => reminder.customer_id === preview.customer_id);
+    if (latest && latest !== preview) {
+      if (blackStage(latest) !== blackStage(preview)) setPreviewMessage(buildBlackScriptMessage(settings, latest));
+      setPreview(latest);
+    }
+  }, [reminders, preview, settings]);
 
   const totals = useMemo(() => ({
     customers: reminders.length,
@@ -143,26 +158,21 @@ const RemindersTab = () => {
 
   const openPreview = (reminder: BlackReminder) => {
     setPreview(reminder);
-    setPreviewMessage(buildBlackMessage(settings?.message_template, reminder));
+    setPreviewMessage(buildBlackScriptMessage(settings, reminder));
   };
 
-  const setReminderStatus = async (reminder: BlackReminder, nextStatus: 'sent' | 'pending') => {
-    const { error } = await supabase.rpc('set_black_reminder_status', { _customer_id: reminder.customer_id, _status: nextStatus });
-    if (error) {
-      toast.error(error.message);
-      return false;
-    }
-    toast.success(nextStatus === 'sent' ? 'Marcado como enviado' : 'Aviso reaberto');
-    invalidateReminders();
-    return true;
-  };
-
-  const markPreviewSent = async () => {
-    if (!preview) return;
+  const advanceStep = async (reminder: BlackReminder, step: BlackScriptStep) => {
     setPreviewSaving(true);
-    const success = await setReminderStatus(preview, 'sent');
-    setPreviewSaving(false);
-    if (success) setPreview(null);
+    try {
+      await setBlackScriptStep(reminder.customer_id, step);
+      toast.success(step === 'collected' ? 'Retirada confirmada' : 'Etapa registrada');
+      if (step === 'collected') setPreview(null);
+      invalidateReminders();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível registrar a etapa.');
+    } finally {
+      setPreviewSaving(false);
+    }
   };
 
   return (
@@ -170,7 +180,7 @@ const RemindersTab = () => {
       <CardHeader>
         <CardTitle>Clientes da Black</CardTitle>
         <CardDescription>
-          Clientes com pelo menos uma venda concluída marcada com a etiqueta BLACK. Cada cliente aparece uma única vez e o aviso continua até alguém marcar como enviado.
+          Clientes com vendas concluídas marcadas com a etiqueta BLACK.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -215,8 +225,12 @@ const RemindersTab = () => {
             <Input className="pl-8" placeholder="Buscar cliente, telefone ou CPF/CNPJ" value={search} onChange={(event) => setSearch(event.target.value)} />
           </div>
           <Select value={status} onValueChange={(value) => setStatus(value as typeof status)}>
-            <SelectTrigger className="w-[150px]"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="pending">Pendentes</SelectItem><SelectItem value="sent">Enviados</SelectItem><SelectItem value="all">Todos</SelectItem></SelectContent>
+            <SelectTrigger className="w-[190px]"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="pending">Em andamento</SelectItem><SelectItem value="sent">Concluídos</SelectItem><SelectItem value="all">Todos</SelectItem></SelectContent>
+          </Select>
+          <Select value={stageFilter} onValueChange={setStageFilter}>
+            <SelectTrigger className="w-[225px]" aria-label="Filtrar etapa"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="all">Todas as etapas</SelectItem>{([1, 2, 3] as const).map((stage) => <SelectItem key={stage} value={String(stage)}>{BLACK_STAGE_LABELS[stage]}</SelectItem>)}</SelectContent>
           </Select>
           <Select value={storeId} onValueChange={setStoreId}>
             <SelectTrigger className="w-[190px]"><SelectValue /></SelectTrigger>
@@ -250,10 +264,11 @@ const RemindersTab = () => {
             <Table>
               <TableHeader><TableRow><TableHead>Última compra</TableHead><TableHead>Cliente</TableHead><TableHead>Loja</TableHead><TableHead className="text-right">Compras</TableHead><TableHead className="text-right">Total</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Ações</TableHead></TableRow></TableHeader>
               <TableBody>
-                {reminders.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">Nenhum cliente com etiqueta BLACK encontrado.</TableCell></TableRow>}
-                {reminders.map((reminder) => {
-                  const message = buildBlackMessage(settings?.message_template, reminder);
-                  const link = whatsappLink(reminder.customer_phone, message);
+                {visibleReminders.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-8">Nenhum cliente com etiqueta BLACK encontrado.</TableCell></TableRow>}
+                {visibleReminders.map((reminder) => {
+                  const message = buildBlackScriptMessage(settings, reminder);
+                  const canSend = blackStage(reminder) === 1 || (blackStage(reminder) === 2 && !!reminder.response_at && !!message.trim());
+                  const link = canSend ? whatsappLink(reminder.customer_phone, message) : null;
                   return (
                     <TableRow key={reminder.customer_id} className="cursor-pointer" onClick={() => openPreview(reminder)} title="Ver como fica o pop-up">
                       <TableCell className="whitespace-nowrap">{formatDateBR(reminder.last_purchase_at)}<div className="text-xs text-muted-foreground">{formatBRL(reminder.last_purchase_total)}</div></TableCell>
@@ -261,16 +276,12 @@ const RemindersTab = () => {
                       <TableCell>{reminder.store_name || '—'}</TableCell>
                       <TableCell className="text-right">{reminder.purchase_count}</TableCell>
                       <TableCell className="text-right whitespace-nowrap">{formatBRL(reminder.purchases_total)}</TableCell>
-                      <TableCell><Badge variant={reminder.status === 'pending' ? 'default' : 'secondary'}>{STATUS_LABEL[reminder.status]}</Badge>{reminder.sent_at && <div className="text-xs text-muted-foreground mt-0.5">{formatDateBR(reminder.sent_at)}</div>}</TableCell>
+                      <TableCell><Badge variant={reminder.status === 'pending' ? 'default' : 'secondary'}>{STATUS_LABEL[reminder.status]}</Badge><div className="text-xs mt-1">{BLACK_STAGE_LABELS[blackStage(reminder)]}</div>{blackStage(reminder) === 2 && !reminder.response_at && <div className="text-xs text-muted-foreground">Aguardando resposta</div>}</TableCell>
                       <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
                         <div className="flex justify-end gap-1">
                           <Button size="icon" variant="ghost" onClick={() => openPreview(reminder)} title="Ver pop-up" aria-label={`Ver pop-up de ${reminder.customer_name}`}><Eye className="h-4 w-4" /></Button>
                           {link && <Button size="icon" variant="ghost" asChild title="Abrir WhatsApp"><a href={link} target="_blank" rel="noopener noreferrer"><MessageCircle className="h-4 w-4" /></a></Button>}
-                          {reminder.status === 'pending' ? (
-                            <Button size="sm" variant="outline" onClick={() => setReminderStatus(reminder, 'sent')}><Check className="h-4 w-4 mr-1" /> Enviado</Button>
-                          ) : (
-                            <Button size="sm" variant="ghost" onClick={() => setReminderStatus(reminder, 'pending')}><RotateCcw className="h-4 w-4 mr-1" /> Reabrir</Button>
-                          )}
+                          {blackStage(reminder) === 1 && <Button size="sm" variant="outline" disabled={previewSaving} onClick={() => void advanceStep(reminder, 'initial')}><Check className="h-4 w-4 mr-1" /> Enviado</Button>}
                         </div>
                       </TableCell>
                     </TableRow>
@@ -291,7 +302,7 @@ const RemindersTab = () => {
                 <DialogTitle className="flex items-center gap-2"><Zap className="h-5 w-5 text-primary" />{settings?.campaign_name || 'Black'} para avisar no WhatsApp</DialogTitle>
                 <DialogDescription>1 cliente para avisar</DialogDescription>
               </DialogHeader>
-              <BlackReminderView
+              <BlackScriptView
                 reminder={preview}
                 message={previewMessage}
                 onMessageChange={setPreviewMessage}
@@ -300,9 +311,10 @@ const RemindersTab = () => {
                 onRemoveImage={removeImage}
                 uploadingImage={uploadingImage}
                 attachSavesGlobally={isAdmin}
-                onMarkSent={preview.status === 'pending' ? markPreviewSent : undefined}
+                onStep={(step) => void advanceStep(preview, step)}
+                giftConfigured={!!settings?.gift_message_template?.trim()}
                 saving={previewSaving}
-                footer={<div className="flex justify-between"><Button variant="ghost" size="sm" onClick={() => setPreviewMessage(buildBlackMessage(settings?.message_template, preview))}><RotateCcw className="h-4 w-4 mr-1" /> Restaurar mensagem</Button><Button variant="ghost" size="sm" onClick={() => setPreview(null)}>Fechar</Button></div>}
+                footer={<div className="flex justify-between"><Button variant="ghost" size="sm" onClick={() => setPreviewMessage(buildBlackScriptMessage(settings, preview))}><RotateCcw className="h-4 w-4 mr-1" /> Restaurar mensagem</Button><Button variant="ghost" size="sm" onClick={() => setPreview(null)}>Fechar</Button></div>}
               />
             </>
           )}

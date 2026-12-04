@@ -141,6 +141,20 @@
       "when": 1796387432070,
       "tag": "0019_default_black_audience_to_black_tag",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796389887442,
+      "tag": "0020_black_script_stages",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796390027630,
+      "tag": "0021_paginate_black_script_audience",
+      "breakpoints": true
     }
   ]
 }
