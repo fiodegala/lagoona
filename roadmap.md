@@ -19,3 +19,4 @@
 - [x] Criar avisos somente para clientes com vendas concluídas etiquetadas BLACK, com filtros, mensagem, imagem e controle de envio.
 - [x] Adicionar permissões, navegação, pop-up para destinatários e regras de acesso seguras.
 - [x] Testar o fluxo e verificar o painel no navegador.
+- [ ] Organizar o script da Black em três etapas, avançando após registrar o envio e aguardando a resposta antes da segunda mensagem; aguardando definição da terceira etapa e do presente.
