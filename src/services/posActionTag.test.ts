@@ -37,4 +37,8 @@ describe('Persistência da etiqueta na venda e na sincronização', () => {
     await posService.syncPendingSale({ ...sale, action_tag_ids: ['black', 'birthday'] });
     expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ action_tag_ids: ['black', 'birthday'] }));
   });
+  it('Salva o cashback escolhido, o desconto e a decisão do atendimento', async () => {
+    await posService.createSale({ ...sale, total: 900, discount_amount: 100, cashback_reminder_id: 'reminder-1', cashback_notice_status: 'used', cashback_discount_amount: 100 });
+    expect(inserted).toHaveBeenCalledWith(expect.objectContaining({ cashback_reminder_id: 'reminder-1', cashback_notice_status: 'used', cashback_discount_amount: 100, total: 900 }));
+  });
 });

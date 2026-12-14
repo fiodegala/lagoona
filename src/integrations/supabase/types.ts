@@ -889,6 +889,9 @@ export type Database = {
           items: NonNullable<Json>
           max_cover_percent: number | null
           min_use_value: number
+          redeemed_at: string | null
+          redeemed_by: string | null
+          redeemed_sale_id: string | null
           sale_date: string
           sale_id: string
           sale_total: number
@@ -916,6 +919,9 @@ export type Database = {
           items?: NonNullable<Json>
           max_cover_percent?: number | null
           min_use_value?: number
+          redeemed_at?: string | null
+          redeemed_by?: string | null
+          redeemed_sale_id?: string | null
           sale_date: string
           sale_id: string
           sale_total?: number
@@ -942,6 +948,9 @@ export type Database = {
           items?: NonNullable<Json>
           max_cover_percent?: number | null
           min_use_value?: number
+          redeemed_at?: string | null
+          redeemed_by?: string | null
+          redeemed_sale_id?: string | null
           sale_date?: string
           sale_id?: string
           sale_total?: number
@@ -955,6 +964,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "cashback_reminders_redeemed_sale_id_fkey"
+            columns: ["redeemed_sale_id"]
+            isOneToOne: false
+            referencedRelation: "pos_sales"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "cashback_reminders_sale_id_fkey"
             columns: ["sale_id"]
@@ -2304,6 +2320,10 @@ export type Database = {
           cancel_reason: string | null
           cancelled_at: string | null
           cancelled_by: string | null
+          cashback_discount_amount: number
+          cashback_message_sender_id: string | null
+          cashback_notice_status: string | null
+          cashback_reminder_id: string | null
           change_amount: number | null
           coupon_code: string | null
           coupon_id: string | null
@@ -2341,6 +2361,10 @@ export type Database = {
           cancel_reason?: string | null
           cancelled_at?: string | null
           cancelled_by?: string | null
+          cashback_discount_amount?: number
+          cashback_message_sender_id?: string | null
+          cashback_notice_status?: string | null
+          cashback_reminder_id?: string | null
           change_amount?: number | null
           coupon_code?: string | null
           coupon_id?: string | null
@@ -2377,6 +2401,10 @@ export type Database = {
           cancel_reason?: string | null
           cancelled_at?: string | null
           cancelled_by?: string | null
+          cashback_discount_amount?: number
+          cashback_message_sender_id?: string | null
+          cashback_notice_status?: string | null
+          cashback_reminder_id?: string | null
           change_amount?: number | null
           coupon_code?: string | null
           coupon_id?: string | null
@@ -2412,6 +2440,13 @@ export type Database = {
             columns: ["action_tag_id"]
             isOneToOne: false
             referencedRelation: "sale_action_tags"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "pos_sales_cashback_reminder_id_fkey"
+            columns: ["cashback_reminder_id"]
+            isOneToOne: false
+            referencedRelation: "cashback_reminders"
             referencedColumns: ["id"]
           },
           {
@@ -4608,6 +4643,22 @@ export type Database = {
         Args: { _reminder_id: string }
         Returns: undefined
       }
+      get_active_customer_cashback: {
+        Args: { _customer_id: string; _store_id: string }
+        Returns: {
+          cashback_value: number
+          expires_at: string
+          id: string
+          message_sent_by: string
+          message_sent_by_name: string
+          message_status: string
+          min_use_value: number
+          sale_date: string
+          sale_id: string
+          sale_total: number
+          store_name: string
+        }[]
+      }
       get_birthday_reminders: {
         Args: { _only_popup_due?: boolean; _year?: number }
         Returns: {
@@ -4666,6 +4717,17 @@ export type Database = {
           _store_id?: string
         }
         Returns: Json[]
+      }
+      get_cashback_redemption_results: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          cashback_total: number
+          last_redeemed_at: string
+          sales_count: number
+          sales_total: number
+          sender_id: string
+          sender_name: string
+        }[]
       }
       get_product_stock: {
         Args: { _product_id: string }

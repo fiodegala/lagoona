@@ -43,7 +43,7 @@ const SALE_TYPES = [
   { value: 'exclusivo', label: 'Exclusivo' },
 ];
 
-const STATUS_LABEL: Record<string, string> = { pending: 'Pendente', sent: 'Enviado', cancelled: 'Venda cancelada' };
+const STATUS_LABEL: Record<string, string> = { pending: 'Pendente', sent: 'Enviado', cancelled: 'Venda cancelada', used: 'Cashback utilizado' };
 
 type PeriodKey = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'last_month' | 'custom';
 
@@ -157,7 +157,8 @@ const RemindersTab = () => {
     queryKey: ['cashback-reminders-admin', status, storeId],
     queryFn: async () => {
       let q = supabase.from('cashback_reminders').select('*').order('sale_date', { ascending: false }).limit(1000);
-      if (status !== 'all') q = q.eq('status', status);
+      if (status === 'used') q = q.not('redeemed_sale_id', 'is', null);
+      else if (status !== 'all') q = q.eq('status', status).is('redeemed_sale_id', null);
       if (storeId !== 'all') q = q.eq('store_id', storeId);
       const { data, error } = await q;
       if (error) throw error;
@@ -234,6 +235,7 @@ const RemindersTab = () => {
             <SelectContent>
               <SelectItem value="pending">Pendentes</SelectItem>
               <SelectItem value="sent">Enviados</SelectItem>
+              <SelectItem value="used">Cashbacks utilizados</SelectItem>
               <SelectItem value="cancelled">Vendas canceladas</SelectItem>
               <SelectItem value="all">Todos</SelectItem>
             </SelectContent>
@@ -321,32 +323,33 @@ const RemindersTab = () => {
                       <TableCell className="text-right whitespace-nowrap font-semibold">{formatBRL(r.cashback_value)}</TableCell>
                       <TableCell className="whitespace-nowrap">{formatDateBR(r.expires_at)}</TableCell>
                       <TableCell>
-                        <Badge variant={r.status === 'pending' ? 'default' : r.status === 'sent' ? 'secondary' : 'outline'}>
-                          {STATUS_LABEL[r.status]}
+                        <Badge variant={r.redeemed_sale_id ? 'default' : r.status === 'pending' ? 'default' : r.status === 'sent' ? 'secondary' : 'outline'}>
+                          {r.redeemed_sale_id ? STATUS_LABEL.used : STATUS_LABEL[r.status]}
                         </Badge>
-                        {r.sent_at && <div className="text-xs text-muted-foreground mt-0.5">{formatDateBR(r.sent_at)}</div>}
+                        {r.redeemed_at && <div className="text-xs text-muted-foreground mt-0.5">Usado em {formatDateBR(r.redeemed_at)}</div>}
+                        {!r.redeemed_at && r.sent_at && <div className="text-xs text-muted-foreground mt-0.5">{formatDateBR(r.sent_at)}</div>}
                       </TableCell>
                       <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-1">
                           <Button size="icon" variant="ghost" onClick={() => openPreview(r)} title="Ver pop-up" aria-label={`Ver pop-up de ${r.customer_name}`}>
                             <Eye className="h-4 w-4" />
                           </Button>
-                          {link && r.status !== 'cancelled' && (
+                          {link && r.status !== 'cancelled' && !r.redeemed_sale_id && (
                             <Button size="icon" variant="ghost" asChild title="Abrir WhatsApp">
                               <a href={link} target="_blank" rel="noopener noreferrer"><MessageCircle className="h-4 w-4" /></a>
                             </Button>
                           )}
-                          {r.status === 'pending' && (
+                          {r.status === 'pending' && !r.redeemed_sale_id && (
                             <Button size="sm" variant="outline" onClick={() => setReminderStatus(r, 'sent')}>
                               <Check className="h-4 w-4 mr-1" /> Enviado
                             </Button>
                           )}
-                          {r.status === 'sent' && (
+                          {r.status === 'sent' && !r.redeemed_sale_id && (
                             <Button size="sm" variant="ghost" onClick={() => setReminderStatus(r, 'pending')}>
                               <RotateCcw className="h-4 w-4 mr-1" /> Reabrir
                             </Button>
                           )}
-                          {isAdmin && r.source === 'sale_manual' && (
+                          {isAdmin && r.source === 'sale_manual' && !r.redeemed_sale_id && (
                             <Button size="icon" variant="ghost" onClick={() => deleteReminder(r)} title="Excluir aviso" aria-label={`Excluir aviso de ${r.customer_name}`}>
                               <Trash2 className="h-4 w-4 text-destructive" />
                             </Button>
@@ -381,7 +384,7 @@ const RemindersTab = () => {
                 reminder={preview}
                 message={previewMessage}
                 onMessageChange={setPreviewMessage}
-                onMarkSent={preview.status === 'pending' ? markPreviewSent : undefined}
+                onMarkSent={preview.status === 'pending' && !preview.redeemed_sale_id ? markPreviewSent : undefined}
                 saving={previewSaving}
                 footer={
                   <div className="flex justify-between">
@@ -669,6 +672,67 @@ const ViewersTab = () => {
   );
 };
 
+interface CashbackRedemptionResult {
+  sender_id: string | null;
+  sender_name: string;
+  sales_count: number;
+  cashback_total: number;
+  sales_total: number;
+  last_redeemed_at: string | null;
+}
+
+export const CashbackResultsTab = () => {
+  const { data: results = [], isLoading, isError } = useQuery({
+    queryKey: ['cashback-redemption-results'],
+    queryFn: async (): Promise<CashbackRedemptionResult[]> => {
+      const { data, error } = await supabase.rpc('get_cashback_redemption_results');
+      if (error) throw error;
+      return (data || []) as CashbackRedemptionResult[];
+    },
+  });
+  const totals = results.reduce((acc, r) => ({
+    sales: acc.sales + Number(r.sales_count),
+    cashback: acc.cashback + Number(r.cashback_total),
+    revenue: acc.revenue + Number(r.sales_total),
+  }), { sales: 0, cashback: 0, revenue: 0 });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Resultados e comissões do cashback</CardTitle>
+        <CardDescription>Vendas concluídas nas quais o vendedor confirmou e aplicou o cashback. A comissão fica atribuída a quem enviou a mensagem.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-lg border bg-muted/30 p-4"><div className="text-sm text-muted-foreground">Vendas com cashback</div><div className="text-2xl font-bold">{totals.sales}</div></div>
+          <div className="rounded-lg border bg-muted/30 p-4"><div className="text-sm text-muted-foreground">Cashback aplicado</div><div className="text-2xl font-bold">{formatBRL(totals.cashback)}</div></div>
+          <div className="rounded-lg border bg-muted/30 p-4"><div className="text-sm text-muted-foreground">Total das vendas</div><div className="text-2xl font-bold">{formatBRL(totals.revenue)}</div></div>
+        </div>
+        {isLoading ? <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin" /></div> : isError ? (
+          <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm">Não foi possível carregar os resultados do cashback.</div>
+        ) : (
+          <div className="overflow-x-auto rounded-md border">
+            <Table>
+              <TableHeader><TableRow><TableHead>Responsável pela mensagem</TableHead><TableHead className="text-right">Vendas</TableHead><TableHead className="text-right">Cashback aplicado</TableHead><TableHead className="text-right">Total das vendas</TableHead><TableHead>Último uso</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {results.length === 0 ? <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">Nenhum cashback utilizado ainda.</TableCell></TableRow> : results.map((result) => (
+                  <TableRow key={result.sender_id || 'sem-responsavel'}>
+                    <TableCell className="font-medium">{result.sender_name}</TableCell>
+                    <TableCell className="text-right">{result.sales_count}</TableCell>
+                    <TableCell className="text-right">{formatBRL(Number(result.cashback_total))}</TableCell>
+                    <TableCell className="text-right">{formatBRL(Number(result.sales_total))}</TableCell>
+                    <TableCell>{result.last_redeemed_at ? formatDateBR(result.last_redeemed_at) : '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+};
+
 const CashbackReminders = () => {
   const { isAdmin } = useAuth();
   return (
@@ -681,10 +745,12 @@ const CashbackReminders = () => {
         <Tabs defaultValue="avisos">
           <TabsList>
             <TabsTrigger value="avisos">Avisos</TabsTrigger>
+            <TabsTrigger value="resultados">Resultados</TabsTrigger>
             {isAdmin && <TabsTrigger value="regras">Regras</TabsTrigger>}
             {isAdmin && <TabsTrigger value="usuarios">Quem recebe</TabsTrigger>}
           </TabsList>
           <TabsContent value="avisos"><RemindersTab /></TabsContent>
+          <TabsContent value="resultados"><CashbackResultsTab /></TabsContent>
           {isAdmin && <TabsContent value="regras"><RulesTab /></TabsContent>}
           {isAdmin && <TabsContent value="usuarios"><ViewersTab /></TabsContent>}
         </Tabs>

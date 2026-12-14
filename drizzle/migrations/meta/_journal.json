@@ -155,6 +155,27 @@
       "when": 1796390027630,
       "tag": "0021_paginate_black_script_audience",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797262534001,
+      "tag": "0022_cashback_pos_redemption",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797262568262,
+      "tag": "0023_cashback_pos_automatic_discount",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797262885716,
+      "tag": "0024_cashback_redemption_results",
+      "breakpoints": true
     }
   ]
 }

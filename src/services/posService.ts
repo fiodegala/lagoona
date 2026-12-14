@@ -94,6 +94,9 @@ export interface CreateSaleData {
   is_campaign?: boolean;
   action_tag_id?: string;
   action_tag_ids?: string[];
+  cashback_reminder_id?: string;
+  cashback_notice_status?: 'used' | 'not_cashback' | 'below_minimum';
+  cashback_discount_amount?: number;
   customer_name?: string;
   customer_document?: string;
   items: POSSaleItem[];
@@ -348,6 +351,9 @@ export const posService = {
       is_campaign: saleData.is_campaign || false,
       action_tag_id: (saleData.action_tag_ids ?? (saleData.action_tag_id ? [saleData.action_tag_id] : []))[0] || null,
       action_tag_ids: [...new Set(saleData.action_tag_ids ?? (saleData.action_tag_id ? [saleData.action_tag_id] : []))],
+      cashback_reminder_id: saleData.cashback_reminder_id || null,
+      cashback_notice_status: saleData.cashback_notice_status || null,
+      cashback_discount_amount: saleData.cashback_discount_amount || 0,
       customer_name: saleData.customer_name || null,
       customer_document: saleData.customer_document || null,
       items: saleData.items as unknown as Record<string, unknown>[],

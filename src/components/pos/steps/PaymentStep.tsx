@@ -17,6 +17,8 @@ import { Customer } from '@/components/pos/CustomerSelector';
 import { SaleType } from '@/components/pos/ProductSearch';
 import { cn } from '@/lib/utils';
 import { SaleActionTagSelect } from '@/components/SaleActionTags';
+import CashbackSaleGuard, { CashbackSaleDecision } from '@/components/pos/CashbackSaleGuard';
+import { useActiveCustomerCashback } from '@/hooks/useActiveCustomerCashback';
 
 interface PaymentStepProps {
   cartItems: CartItem[];
@@ -34,6 +36,10 @@ interface PaymentStepProps {
   onAddGiftItem?: (product: ProductResult, variationId?: string) => void;
   actionTagIds?: string[];
   onActionTagsChange?: (ids: string[]) => void;
+  storeId?: string;
+  totalBeforeCashback?: number;
+  cashbackDecision?: CashbackSaleDecision | null;
+  onCashbackDecision?: (decision: CashbackSaleDecision | null) => void;
 }
 
 const saleTypeLabels: Record<SaleType, string> = {
@@ -66,11 +72,23 @@ const PaymentStep = ({
   onAddGiftItem,
   actionTagIds = [],
   onActionTagsChange,
+  storeId,
+  totalBeforeCashback = total,
+  cashbackDecision = null,
+  onCashbackDecision,
 }: PaymentStepProps) => {
   const today = new Date();
   const [saleDate, setSaleDate] = useState<Date>(today);
   const isBackdated = saleDate.toDateString() !== today.toDateString();
   const [giftDialogOpen, setGiftDialogOpen] = useState(false);
+  const cashbackQuery = useActiveCustomerCashback(
+    selectedCustomer?.id,
+    storeId,
+    !!selectedCustomer && saleType === 'varejo',
+  );
+  const cashbackReminders = cashbackQuery.data || [];
+  const cashbackDecisionRequired = !!selectedCustomer && saleType === 'varejo' && cashbackReminders.length > 0 && !cashbackDecision;
+  const cashbackChecking = !!selectedCustomer && saleType === 'varejo' && cashbackQuery.isLoading;
 
   const isQuote = saleType === 'orcamento';
   const [validityOption, setValidityOption] = useState<'7' | '15' | '30' | '60' | 'custom' | 'none'>('15');
@@ -240,6 +258,21 @@ const PaymentStep = ({
           </div>
         )}
 
+        {selectedCustomer && saleType === 'varejo' && onCashbackDecision && (
+          <CashbackSaleGuard
+            customer={selectedCustomer}
+            reminders={cashbackReminders}
+            isLoading={cashbackQuery.isLoading}
+            isError={cashbackQuery.isError}
+            totalBeforeCashback={totalBeforeCashback}
+            decision={cashbackDecision}
+            onDecision={onCashbackDecision}
+            onRetry={() => void cashbackQuery.refetch()}
+            actionTagIds={actionTagIds}
+            onActionTagsChange={onActionTagsChange}
+          />
+        )}
+
         {onActionTagsChange && <div className="mb-6"><SaleActionTagSelect value={actionTagIds} onChange={onActionTagsChange} /></div>}
 
         {/* Gift button */}
@@ -295,6 +328,12 @@ const PaymentStep = ({
               <span>-{formatCurrency(discountAmount)}</span>
             </div>
           )}
+          {cashbackDecision?.status === 'used' && cashbackDecision.discountAmount > 0 && (
+            <div className="flex justify-between font-medium text-primary">
+              <span>Cashback aplicado</span>
+              <span>- {formatCurrency(cashbackDecision.discountAmount)}</span>
+            </div>
+          )}
           <Separator />
           <div className="flex justify-between text-lg sm:text-xl font-bold">
             <span>Total</span>
@@ -319,7 +358,7 @@ const PaymentStep = ({
           total={total}
           onPayment={handlePaymentWithDate}
           isProcessing={isProcessing}
-          disabled={cartItems.length === 0}
+          disabled={cartItems.length === 0 || cashbackChecking || cashbackDecisionRequired}
           isAdmin={isAdmin}
         />
       </div>

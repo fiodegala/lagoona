@@ -57,6 +57,7 @@ const CashbackReminderPopup = () => {
         .from('cashback_reminders')
         .select('*')
         .eq('status', 'pending')
+        .is('redeemed_sale_id', null)
         .lt('sale_date', spStartOfTodayISO(now))
         .gte('expires_at', spDateKey(now));
       // Mesmo para administradores, o aviso mostra só as lojas marcadas para o usuário.

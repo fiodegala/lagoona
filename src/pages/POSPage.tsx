@@ -11,6 +11,7 @@ import SellerStep from '@/components/pos/steps/SellerStep';
 import CustomerStep from '@/components/pos/steps/CustomerStep';
 import ProductsStep from '@/components/pos/steps/ProductsStep';
 import PaymentStep from '@/components/pos/steps/PaymentStep';
+import { CashbackSaleDecision } from '@/components/pos/CashbackSaleGuard';
 import GiftCardAmountStep from '@/components/pos/steps/GiftCardAmountStep';
 // ExchangePanel no longer used - exchange integrated into main cart
 import FiscalReceiptModal from '@/components/pos/FiscalReceiptModal';
@@ -99,6 +100,7 @@ const POSPage = () => {
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isCampaignCustomer, setIsCampaignCustomer] = useState(false);
   const [actionTagIds, setActionTagIds] = useState<string[]>([]);
+  const [cashbackDecision, setCashbackDecision] = useState<CashbackSaleDecision | null>(null);
 
   const [customerCreditBalance, setCustomerCreditBalance] = useState(0);
 
@@ -315,9 +317,19 @@ const POSPage = () => {
   const totalDiscount = discountsOnly + returnSubtotal;
   // Saldo bruto: pode ser negativo quando devolução > novos (vira crédito ao cliente)
   const rawBalance = subtotal - totalDiscount;
-  const total = Math.max(0, rawBalance);
+  const totalBeforeCashback = Math.max(0, rawBalance);
+  const cashbackDiscountAmount = cashbackDecision?.status === 'used' ? cashbackDecision.discountAmount : 0;
+  const total = Math.max(0, totalBeforeCashback - cashbackDiscountAmount);
   // Diferença a devolver ao cliente (positiva quando devolução excede compras)
   const customerCredit = Math.max(0, -rawBalance);
+
+  // O desconto confirmado não altera a base da regra; qualquer mudança real na venda exige nova confirmação.
+  useEffect(() => {
+    if (cashbackDecision?.autoTagId) {
+      setActionTagIds((ids) => ids.filter((id) => id !== cashbackDecision.autoTagId));
+    }
+    setCashbackDecision(null);
+  }, [selectedCustomer?.id, saleType, effectiveStoreId, totalBeforeCashback]);
 
   // For quotes and exchanges, use the selected quotePriceMode to determine pricing
   const effectivePriceType = (saleType === 'orcamento' || saleType === 'troca') ? quotePriceMode : saleType;
@@ -761,6 +773,9 @@ const POSPage = () => {
       customer_id: isColaboradorSale ? undefined : selectedCustomer?.id,
       is_campaign: isCampaignCustomer,
       action_tag_ids: actionTagIds,
+      cashback_reminder_id: cashbackDecision?.reminderId,
+      cashback_notice_status: cashbackDecision?.status,
+      cashback_discount_amount: cashbackDiscountAmount,
       customer_name: selectedCustomer?.name,
       customer_document: selectedCustomer?.document || undefined,
       items: cartItems.filter(i => !i.is_return).map((item) => ({
@@ -795,7 +810,7 @@ const POSPage = () => {
       subtotal,
       discount_type: generalDiscount.value > 0 ? generalDiscount.type : undefined,
       discount_value: generalDiscount.value,
-      discount_amount: totalDiscount,
+      discount_amount: totalDiscount + cashbackDiscountAmount,
       total,
       payment_method: method,
       payment_details: paymentDetails,
@@ -805,6 +820,7 @@ const POSPage = () => {
         selectedSeller ? `Vendedor: ${selectedSeller.full_name}` : '',
         isColaboradorSale && selectedCustomer ? `Colaborador: ${selectedCustomer.name}` : '',
         returnItems.length > 0 ? `TROCA - Devolvidos: ${returnItems.map(i => `${i.quantity}x ${i.name}`).join(', ')}` : '',
+        cashbackDiscountAmount > 0 ? `Cashback aplicado: R$ ${cashbackDiscountAmount.toFixed(2)}` : '',
       ].filter(Boolean).join(' | ') || undefined,
       sale_date: saleDate,
       sale_type: saleType as 'varejo' | 'atacado' | 'exclusivo' | 'troca' | 'brinde' | 'colaborador' | 'cartao_presente',
@@ -899,6 +915,7 @@ const POSPage = () => {
     setSelectedSeller(null);
     setSelectedCustomer(null);
     setActionTagIds([]);
+    setCashbackDecision(null);
     setCustomerCreditBalance(0);
     setCartItems([]);
     setGeneralDiscount({ type: 'percentage', value: 0 });
@@ -1133,6 +1150,10 @@ const POSPage = () => {
               selectedCustomer={selectedCustomer}
               isProcessing={isProcessing}
               isAdmin={isAdmin}
+              storeId={selectedSeller?.store_id || effectiveStoreId || undefined}
+              totalBeforeCashback={totalBeforeCashback}
+              cashbackDecision={cashbackDecision}
+              onCashbackDecision={setCashbackDecision}
               onPayment={handlePayment}
               onBack={() => setCurrentStep('products')}
               onAddGiftItem={handleAddGiftItem}
@@ -1153,6 +1174,10 @@ const POSPage = () => {
               selectedCustomer={selectedCustomer}
               isProcessing={isProcessing}
               isAdmin={isAdmin}
+              storeId={selectedSeller?.store_id || effectiveStoreId || undefined}
+              totalBeforeCashback={totalBeforeCashback}
+              cashbackDecision={cashbackDecision}
+              onCashbackDecision={setCashbackDecision}
               onPayment={handlePayment}
               onBack={() => setCurrentStep('products')}
               onAddGiftItem={handleAddGiftItem}

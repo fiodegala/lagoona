@@ -22,3 +22,11 @@
 - [x] Organizar o script da Black em mensagem inicial, mensagem do presente após resposta e retirada, com datas e responsável por cada confirmação.
 - [x] Exibir a segunda mensagem pronta para copiar assim que a primeira etapa for confirmada, mantendo a confirmação de resposta antes do envio.
 - [x] Atualizar o texto definitivo da segunda mensagem (aroma da Fio de Gala + convite secreto para a Super Live de Natal em 20/12 às 14h) no sistema e nas Regras.
+
+## Cashback no fechamento do PDV
+- [x] Consultar cashbacks válidos do cliente sem depender das permissões do painel de mensagens.
+- [x] Exibir pop-up obrigatório antes do pagamento com valor, validade, compra mínima, progresso e valor faltante.
+- [x] Oferecer a aplicação automática do desconto quando o mínimo for atingido, sem alterar o total antes da confirmação.
+- [x] Registrar a decisão do vendedor e atribuir a venda de retorno à etiqueta Cashback e ao responsável pela mensagem.
+- [x] Impedir uso duplicado e preservar o benefício quando a venda não for atribuída ao cashback.
+- [x] Adicionar testes das regras e do fluxo na tela, verificar o PDV no navegador e salvar as alterações.
