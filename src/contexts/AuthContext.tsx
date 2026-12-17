@@ -94,8 +94,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .eq('user_id', userId)
         .maybeSingle();
 
+      // A liberação nos painéis também libera sua navegação; o escopo de
+      // clientes e lojas continua validado pelas políticas e RPCs do painel.
+      const [blackViewer, vipViewer] = await Promise.all([
+        supabase.from('black_viewers').select('user_id').eq('user_id', userId).maybeSingle(),
+        supabase.from('vip_group_viewers').select('user_id').eq('user_id', userId).maybeSingle(),
+      ]);
+      const campaignMenus = [
+        ...(blackViewer.data ? ['black'] : []),
+        ...(vipViewer.data ? ['vip-group'] : []),
+      ];
       setHasExplicitMenuPermissions(!!menuPerms);
-      setAllowedMenus(normalizeAllowedMenuKeys(menuPerms?.allowed_menus as string[] | null | undefined));
+      setAllowedMenus(normalizeAllowedMenuKeys([
+        ...(menuPerms?.allowed_menus ?? []),
+        ...campaignMenus,
+      ]));
 
       // Fetch roles with store_id
       const { data: rolesData } = await supabase

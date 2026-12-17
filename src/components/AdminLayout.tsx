@@ -83,7 +83,8 @@ const AdminLayout = ({ children }: AdminLayoutProps) => {
   const NavItem = ({ icon: Icon, label, path, menuKey, requireAdmin, requireManager, forceVisible = false }: typeof navItems[0] & { forceVisible?: boolean }) => {
     const isPinnedVisible = forceVisible || isAlwaysVisibleMenu(menuKey);
     // If user has explicit menu permission, show it regardless of requireAdmin
-    const hasExplicitPermission = hasExplicitMenuPermissions && allowedMenus.includes(menuKey);
+    const hasExplicitPermission = allowedMenus.includes(menuKey) &&
+      (hasExplicitMenuPermissions || menuKey === 'black' || menuKey === 'vip-group');
     if (!forceVisible && requireManager && !isAdmin && !isManager && !hasExplicitPermission) return null;
     if (!forceVisible && requireAdmin && !isAdmin && !hasExplicitPermission && !isPinnedVisible) return null;
     if (!forceVisible && !hasMenuAccess(menuKey) && !isPinnedVisible) return null;

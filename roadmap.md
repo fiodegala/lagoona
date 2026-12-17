@@ -32,6 +32,7 @@
 - [x] Adicionar testes das regras e do fluxo na tela, verificar o PDV no navegador e salvar as alterações.
 
 ## Grupo VIP
+- [x] Corrigir e verificar o menu e o acesso aos painéis Black e Grupo VIP para usuários autorizados a enviar mensagens.
 - [x] Criar o painel Grupo VIP com lista de clientes por período de compras, mensagem de convite com as vantagens e o link, e controle de convite enviado.
 - [x] Liberar acesso por usuário e loja e testar as regras da lista.
 - [x] Conferir o painel no navegador.
