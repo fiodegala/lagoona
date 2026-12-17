@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Crown, Loader2, MessageCircle, Check, RotateCcw, Search, Eye, CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Crown, Loader2, MessageCircle, Check, RotateCcw, Search, Eye, CalendarIcon, ChevronLeft, ChevronRight, ImagePlus, Upload, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
@@ -23,8 +23,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { formatBRL, formatDateBR, whatsappLink } from '@/lib/cashback';
-import { BLACK_PERIOD_OPTIONS, blackPeriodRange, type BlackPeriodKey } from '@/lib/black';
-import { buildVipMessage, fetchVipInvites, setVipInviteStatus, VIP_PAGE_SIZE, type VipInvite } from '@/lib/vipGroup';
+import { BLACK_PERIOD_OPTIONS, blackPeriodRange, uploadBlackImage, type BlackPeriodKey } from '@/lib/black';
+import { buildVipMessage, fetchVipInvites, saveVipImage, setVipInviteStatus, VIP_PAGE_SIZE, type VipInvite } from '@/lib/vipGroup';
 
 type Status = 'pending' | 'sent' | 'all';
 const STATUS_LABEL = { pending: 'A convidar', sent: 'Convite enviado' } as const;
@@ -101,6 +101,56 @@ const InvitesTab = () => {
   const [previewMessage, setPreviewMessage] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [localImageUrl, setLocalImageUrl] = useState<string | null>(null);
+  const [savedImageOverride, setSavedImageOverride] = useState<string | null | undefined>(undefined);
+  const imageFileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { setSavedImageOverride(undefined); }, [settings?.image_url]);
+  useEffect(() => () => { if (localImageUrl) URL.revokeObjectURL?.(localImageUrl); }, [localImageUrl]);
+  const activeImageUrl = savedImageOverride !== undefined ? savedImageOverride : localImageUrl ?? settings?.image_url ?? null;
+
+  const attachImage = async (file: File) => {
+    if (!isAdmin) {
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+        toast.error('Selecione uma imagem JPG, PNG ou WebP.');
+        return;
+      }
+      setLocalImageUrl(URL.createObjectURL(file));
+      toast.success('Imagem anexada para este envio!');
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const imageUrl = await uploadBlackImage(file, 'grupo-vip');
+      await saveVipImage(imageUrl, user?.id);
+      setSavedImageOverride(imageUrl);
+      queryClient.invalidateQueries({ queryKey: ['vip-group-settings'] });
+      toast.success('Imagem do convite salva para toda a equipe!');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Erro ao anexar imagem.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const removeImage = async () => {
+    if (!isAdmin) {
+      setLocalImageUrl(null);
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      await saveVipImage(null, user?.id);
+      setSavedImageOverride(null);
+      queryClient.invalidateQueries({ queryKey: ['vip-group-settings'] });
+      toast.success('Imagem removida dos convites.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Erro ao remover imagem.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
   const openPreview = (invite: VipInvite) => {
     setPreview(invite);
     setPreviewMessage(buildVipMessage(settings, invite));
@@ -132,6 +182,32 @@ const InvitesTab = () => {
             Você ainda não foi liberado para enviar convites. Peça a um administrador para ativar seu nome em <strong>Grupo VIP → Quem envia</strong>.
           </div>
         )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2.5">
+          <input ref={imageFileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label="Arquivo da imagem do convite" onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void attachImage(file);
+          }} />
+          <div className="flex items-center gap-3 min-w-0">
+            {activeImageUrl ? (
+              <img src={activeImageUrl} alt="Imagem anexada ao convite do Grupo VIP" className="h-11 w-11 rounded object-contain border bg-background flex-shrink-0" />
+            ) : (
+              <div className="h-11 w-11 rounded border border-dashed bg-background flex items-center justify-center flex-shrink-0"><ImagePlus className="h-5 w-5 text-muted-foreground" /></div>
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{activeImageUrl ? 'Imagem anexada junto da mensagem' : 'Nenhuma imagem anexada ao convite'}</p>
+              <p className="text-xs text-muted-foreground">{isAdmin ? 'Fica salva para toda a equipe copiar ou baixar e enviar junto pelo WhatsApp.' : 'Copie ou baixe a imagem e envie junto pelo WhatsApp.'}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button type="button" size="sm" variant={activeImageUrl ? 'outline' : 'default'} onClick={() => imageFileRef.current?.click()} disabled={uploadingImage}>
+              {uploadingImage ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : activeImageUrl ? <Upload className="h-4 w-4 mr-1.5" /> : <ImagePlus className="h-4 w-4 mr-1.5" />}
+              {activeImageUrl ? 'Trocar imagem' : 'Anexar imagem'}
+            </Button>
+            {activeImageUrl && <Button type="button" size="sm" variant="ghost" onClick={() => void removeImage()} disabled={uploadingImage} aria-label="Remover imagem do convite"><Trash2 className="h-4 w-4 text-destructive" /></Button>}
+          </div>
+        </div>
 
         <div className="flex flex-wrap gap-2">
           <div className="relative flex-1 min-w-[200px]">
@@ -233,7 +309,11 @@ const InvitesTab = () => {
                 reminder={preview}
                 message={previewMessage}
                 onMessageChange={setPreviewMessage}
-                imageUrl={settings?.image_url || null}
+                imageUrl={activeImageUrl}
+                onAttachImage={attachImage}
+                onRemoveImage={removeImage}
+                uploadingImage={uploadingImage}
+                attachSavesGlobally={isAdmin}
                 campaignLabel="Grupo VIP"
                 fileBaseName="convite-grupo-vip-fio-de-gala"
                 onMarkSent={preview.status === 'pending' ? () => void mark(preview, 'sent') : undefined}

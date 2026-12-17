@@ -78,3 +78,13 @@ export const setVipInviteStatus = async (customerId: string, status: 'pending' |
   const { error } = await supabase.rpc('set_vip_group_invite_status', { _customer_id: customerId, _status: status });
   if (error) throw error;
 };
+
+export const saveVipImage = async (imageUrl: string | null, userId?: string | null) => {
+  const stamp = { image_url: imageUrl, updated_at: new Date().toISOString(), updated_by: userId || null };
+  const { data, error } = await supabase.from('vip_group_settings').update(stamp).eq('id', 1).select('id');
+  if (error) throw error;
+  if (!data?.length) {
+    const { error: insertError } = await supabase.from('vip_group_settings').upsert({ id: 1, ...stamp });
+    if (insertError) throw insertError;
+  }
+};
