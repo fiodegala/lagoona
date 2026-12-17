@@ -176,6 +176,13 @@
       "when": 1797262885716,
       "tag": "0024_cashback_redemption_results",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797514133020,
+      "tag": "0025_create_vip_group_invites",
+      "breakpoints": true
     }
   ]
 }

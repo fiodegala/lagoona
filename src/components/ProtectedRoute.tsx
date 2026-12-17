@@ -31,6 +31,7 @@ const routeToMenuKey: Record<string, string> = {
   '/admin/cashback': 'cashback',
   '/admin/aniversariantes': 'birthdays',
   '/admin/black': 'black',
+  '/admin/grupo-vip': 'vip-group',
   '/admin/etiquetas': 'action-tags',
 };
 

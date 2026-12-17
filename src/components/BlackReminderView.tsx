@@ -10,7 +10,9 @@ import { downloadBlobFile, imageExtensionFromMime } from '@/lib/birthdays';
 import type { BlackReminder } from '@/lib/black';
 
 interface Props {
-  reminder: BlackReminder;
+  reminder: Pick<BlackReminder, 'customer_name' | 'customer_phone' | 'customer_document' | 'store_name' | 'last_purchase_at' | 'last_purchase_total' | 'purchase_count' | 'purchases_total'>;
+  campaignLabel?: string;
+  fileBaseName?: string;
   message: string;
   onMessageChange: (value: string) => void;
   imageUrl?: string | null;
@@ -43,6 +45,8 @@ const BlackReminderView = ({
   sendDisabled = false,
   markSentLabel = 'Mensagem enviada',
   messageLabel = 'Mensagem',
+  campaignLabel = 'Black',
+  fileBaseName = 'campanha-black-fio-de-gala',
 }: Props) => {
   const waLink = whatsappLink(reminder.customer_phone, message);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -63,7 +67,7 @@ const BlackReminderView = ({
         if (cancelled || !blob) return;
         cachedBlobRef.current = { url: imageUrl, blob };
         try {
-          const file = new File([blob], `campanha-black-fio-de-gala.${imageExtensionFromMime(blob.type)}`, {
+          const file = new File([blob], `${fileBaseName}.${imageExtensionFromMime(blob.type)}`, {
             type: blob.type || 'image/png',
           });
           setCanShareFiles(Boolean(navigator.canShare?.({ files: [file] })));
@@ -73,7 +77,7 @@ const BlackReminderView = ({
       })
       .catch(() => { if (!cancelled) setCanShareFiles(false); });
     return () => { cancelled = true; };
-  }, [imageUrl]);
+  }, [imageUrl, fileBaseName]);
 
   const getImageBlob = async () => {
     if (!imageUrl) return null;
@@ -116,7 +120,7 @@ const BlackReminderView = ({
     try {
       const blob = await getImageBlob();
       if (!blob) return;
-      downloadBlobFile(blob, `campanha-black-fio-de-gala.${imageExtensionFromMime(blob.type)}`);
+      downloadBlobFile(blob, `${fileBaseName}.${imageExtensionFromMime(blob.type)}`);
     } catch {
       window.open(imageUrl, '_blank', 'noopener,noreferrer');
     }
@@ -127,10 +131,10 @@ const BlackReminderView = ({
     try {
       const blob = await getImageBlob();
       if (!blob) return;
-      const file = new File([blob], `campanha-black-fio-de-gala.${imageExtensionFromMime(blob.type)}`, {
+      const file = new File([blob], `${fileBaseName}.${imageExtensionFromMime(blob.type)}`, {
         type: blob.type || 'image/png',
       });
-      await navigator.share({ files: [file], text: message, title: 'Black Fio de Gala' });
+      await navigator.share({ files: [file], text: message, title: `${campaignLabel} Fio de Gala` });
     } catch (error) {
       if ((error as DOMException)?.name !== 'AbortError') {
         toast.error('Não foi possível compartilhar direto. Use “Copiar imagem” ou “Baixar imagem”.');
@@ -203,7 +207,7 @@ const BlackReminderView = ({
           </div>
           {imageUrl ? (
             <>
-              <img src={imageUrl} alt="Imagem da campanha Black" className="w-full max-h-56 object-contain rounded-md bg-background border" />
+              <img src={imageUrl} alt={`Imagem da campanha ${campaignLabel}`} className="w-full max-h-56 object-contain rounded-md bg-background border" />
               <div className="flex flex-wrap gap-2">
                 <Button type="button" variant="outline" size="sm" className="flex-1" onClick={copyImage} disabled={copyingImage}>
                   <Copy className="h-3.5 w-3.5 mr-1.5" /> {copyingImage ? 'Copiando...' : 'Copiar imagem'}

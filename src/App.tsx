@@ -64,6 +64,7 @@ const ProductCosts = lazy(() => import("./pages/ProductCosts"));
 const CashbackReminders = lazy(() => import("./pages/CashbackReminders"));
 const BirthdayReminders = lazy(() => import("./pages/BirthdayReminders"));
 const BlackReminders = lazy(() => import("./pages/BlackReminders"));
+const VipGroupInvites = lazy(() => import("./pages/VipGroupInvites"));
 const ActionTags = lazy(() => import("./pages/ActionTags"));
 const CustomerPurchasesByProduct = lazy(() => import("./pages/CustomerPurchasesByProduct"));
 
@@ -327,6 +328,7 @@ const App = () => (
                   </ProtectedRoute>
                 }
               />
+              <Route path="/admin/grupo-vip" element={<ProtectedRoute requiredRole="admin"><VipGroupInvites /></ProtectedRoute>} />
               <Route path="/admin/etiquetas" element={<ProtectedRoute requiredRole="manager"><ActionTags /></ProtectedRoute>} />
               <Route
                 path="/admin/reconciliacao-vendedores"

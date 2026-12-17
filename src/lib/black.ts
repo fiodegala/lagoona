@@ -165,13 +165,13 @@ export const fetchBlackReminders = async (filters: BlackReminderFilters = {}): P
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
-export const uploadBlackImage = async (file: File): Promise<string> => {
+export const uploadBlackImage = async (file: File, folder = 'black'): Promise<string> => {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
     throw new Error('Selecione uma imagem JPG, PNG ou WebP.');
   }
   if (file.size > MAX_IMAGE_BYTES) throw new Error('A imagem deve ter no máximo 8 MB.');
   const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
-  const path = `black/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
+  const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
   const { error } = await supabase.storage.from('product-images').upload(path, file, {
     upsert: false,
     contentType: file.type,

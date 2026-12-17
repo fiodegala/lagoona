@@ -6,7 +6,8 @@ import { Check, PackageCheck } from 'lucide-react';
 import { blackStage, BLACK_STAGE_LABELS, type BlackReminder, type BlackScriptStep } from '@/lib/black';
 import { supabase } from '@/integrations/supabase/client';
 
-type Props = React.ComponentProps<typeof BlackReminderView> & {
+type Props = Omit<React.ComponentProps<typeof BlackReminderView>, 'reminder'> & {
+  reminder: BlackReminder;
   onStep: (step: BlackScriptStep) => void;
   giftConfigured: boolean;
 };

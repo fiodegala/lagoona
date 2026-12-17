@@ -30,3 +30,8 @@
 - [x] Registrar a decisão do vendedor e atribuir a venda de retorno à etiqueta Cashback e ao responsável pela mensagem.
 - [x] Impedir uso duplicado e preservar o benefício quando a venda não for atribuída ao cashback.
 - [x] Adicionar testes das regras e do fluxo na tela, verificar o PDV no navegador e salvar as alterações.
+
+## Grupo VIP
+- [x] Criar o painel Grupo VIP com lista de clientes por período de compras, mensagem de convite com as vantagens e o link, e controle de convite enviado.
+- [x] Liberar acesso por usuário e loja e testar as regras da lista.
+- [x] Conferir o painel no navegador.

@@ -4396,6 +4396,102 @@ export type Database = {
         }
         Relationships: []
       }
+      vip_group_invites: {
+        Row: {
+          created_at: string
+          customer_id: string
+          sent_at: string | null
+          sent_by: string | null
+          status: string
+          store_id: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          customer_id: string
+          sent_at?: string | null
+          sent_by?: string | null
+          status?: string
+          store_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          customer_id?: string
+          sent_at?: string | null
+          sent_by?: string | null
+          status?: string
+          store_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "vip_group_invites_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: true
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "vip_group_invites_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      vip_group_settings: {
+        Row: {
+          group_link: string
+          id: number
+          image_url: string | null
+          message_template: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          group_link?: string
+          id?: number
+          image_url?: string | null
+          message_template?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          group_link?: string
+          id?: number
+          image_url?: string | null
+          message_template?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
+      vip_group_viewers: {
+        Row: {
+          all_stores: boolean
+          store_ids: string[]
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          all_stores?: boolean
+          store_ids?: string[]
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          all_stores?: boolean
+          store_ids?: string[]
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       vm_editors: {
         Row: {
           created_at: string
@@ -4623,6 +4719,10 @@ export type Database = {
         Args: { _store_id: string; _user_id: string }
         Returns: boolean
       }
+      can_view_vip_group_store: {
+        Args: { _store_id: string; _user_id: string }
+        Returns: boolean
+      }
       cashback_min_next_purchase: {
         Args: { _cashback: number; _cover_percent: number }
         Returns: number
@@ -4744,6 +4844,33 @@ export type Database = {
           user_id: string
         }[]
       }
+      get_vip_group_invites: {
+        Args: {
+          _date_from?: string
+          _date_to?: string
+          _limit?: number
+          _offset?: number
+          _search?: string
+          _status?: string
+          _store_id?: string
+        }
+        Returns: {
+          customer_document: string
+          customer_id: string
+          customer_name: string
+          customer_phone: string
+          last_purchase_at: string
+          last_purchase_total: number
+          purchase_count: number
+          purchases_total: number
+          sent_at: string
+          sent_by: string
+          status: string
+          store_id: string
+          store_name: string
+          total_count: number
+        }[]
+      }
       has_any_admin_role: { Args: { _user_id: string }; Returns: boolean }
       has_role: {
         Args: {
@@ -4798,6 +4925,10 @@ export type Database = {
       }
       set_pos_sale_action_tags: {
         Args: { _action_tag_ids: string[]; _sale_id: string }
+        Returns: undefined
+      }
+      set_vip_group_invite_status: {
+        Args: { _customer_id: string; _status: string }
         Returns: undefined
       }
       upsert_cashback_reminder: {
