@@ -190,6 +190,13 @@
       "when": 1797963164198,
       "tag": "0026_cashback_inactive_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797964664788,
+      "tag": "0027_cashback_reminder_item_images",
+      "breakpoints": true
     }
   ]
 }

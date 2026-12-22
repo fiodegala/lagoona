@@ -4726,6 +4726,7 @@ export type Database = {
         Args: { _store_id: string; _user_id: string }
         Returns: boolean
       }
+      cashback_item_image: { Args: { _item: Json }; Returns: string }
       cashback_min_next_purchase: {
         Args: { _cashback: number; _cover_percent: number }
         Returns: number

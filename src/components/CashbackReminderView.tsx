@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { MessageCircle, Check } from 'lucide-react';
+import { MessageCircle, Check, ImageOff } from 'lucide-react';
 import { formatBRL, formatDateBR, whatsappLink, type CashbackReminder } from '@/lib/cashback';
 
 interface Props {
@@ -32,10 +32,18 @@ const CashbackReminderView = ({ reminder: r, message, onMessageChange, onMarkSen
       {r.items?.length > 0 && (
         <div className="space-y-1">
           <p className="text-sm font-medium">Peças</p>
-          <ul className="text-sm divide-y rounded-lg border max-h-40 overflow-y-auto">
+          <ul className="text-sm divide-y rounded-lg border max-h-56 overflow-y-auto">
             {r.items.map((it, i) => (
-              <li key={i} className="flex justify-between gap-3 px-3 py-1.5">
-                <span className="min-w-0">{it.quantity}x {it.name}</span>
+              <li key={i} className="flex items-center gap-3 px-3 py-1.5">
+                {it.image_url ? (
+                  <img src={it.image_url} alt={`Foto de ${it.name}`} loading="lazy"
+                    className="h-12 w-12 shrink-0 rounded-md border object-cover bg-muted" />
+                ) : (
+                  <div className="h-12 w-12 shrink-0 rounded-md border bg-muted flex items-center justify-center text-muted-foreground" aria-hidden>
+                    <ImageOff className="h-4 w-4" />
+                  </div>
+                )}
+                <span className="min-w-0 flex-1">{it.quantity}x {it.name}</span>
                 <span className="whitespace-nowrap text-muted-foreground">{formatBRL(it.total)}</span>
               </li>
             ))}

@@ -9,6 +9,8 @@ export interface CashbackReminderItem {
   quantity: number;
   unit_price: number;
   total: number;
+  /** Foto da peça vendida (variação ou produto), quando existir. */
+  image_url?: string | null;
 }
 
 export interface CashbackReminder {
