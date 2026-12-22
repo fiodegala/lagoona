@@ -183,6 +183,13 @@
       "when": 1797514133020,
       "tag": "0025_create_vip_group_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797963164198,
+      "tag": "0026_cashback_inactive_notices",
+      "breakpoints": true
     }
   ]
 }

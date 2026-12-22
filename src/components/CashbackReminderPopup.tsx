@@ -57,6 +57,7 @@ const CashbackReminderPopup = () => {
         .from('cashback_reminders')
         .select('*')
         .eq('status', 'pending')
+        .eq('notice_inactive', false)
         .is('redeemed_sale_id', null)
         .lt('sale_date', spStartOfTodayISO(now))
         .gte('expires_at', spDateKey(now));
@@ -91,15 +92,15 @@ const CashbackReminderPopup = () => {
     setIndex((i) => (i + 1) % queue.length);
   };
 
-  const markSent = async () => {
+  const updateNotice = async (status: 'sent' | 'inactive') => {
     setSaving(true);
-    const { error } = await supabase.rpc('set_cashback_reminder_status', { _reminder_id: current.id, _status: 'sent' });
+    const { error } = await supabase.rpc('set_cashback_reminder_status', { _reminder_id: current.id, _status: status });
     setSaving(false);
     if (error) {
-      toast.error('Não foi possível marcar como enviada: ' + error.message);
+      toast.error('Não foi possível atualizar o aviso: ' + error.message);
       return;
     }
-    toast.success(`Cashback de ${current.customer_name} marcado como enviado`);
+    toast.success(status === 'inactive' ? 'Aviso inativado' : `Cashback de ${current.customer_name} marcado como enviado`);
     setDoneIds((prev) => new Set(prev).add(current.id));
     queryClient.invalidateQueries({ queryKey: ['cashback-due-reminders'] });
     queryClient.invalidateQueries({ queryKey: ['cashback-reminders-admin'] });
@@ -122,10 +123,13 @@ const CashbackReminderPopup = () => {
           reminder={current}
           message={message}
           onMessageChange={setMessage}
-          onMarkSent={markSent}
+          onMarkSent={() => updateNotice('sent')}
           saving={saving}
           footer={
             <div className="flex justify-between">
+              <Button variant="outline" size="sm" disabled={saving} onClick={() => updateNotice('inactive')}>
+                Inativar
+              </Button>
               <Button variant="ghost" size="sm" onClick={remindLater}>
                 <Clock className="h-4 w-4 mr-1" /> Lembrar depois
               </Button>

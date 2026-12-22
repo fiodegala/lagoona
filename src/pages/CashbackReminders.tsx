@@ -43,7 +43,7 @@ const SALE_TYPES = [
   { value: 'exclusivo', label: 'Exclusivo' },
 ];
 
-const STATUS_LABEL: Record<string, string> = { pending: 'Pendente', sent: 'Enviado', cancelled: 'Venda cancelada', used: 'Cashback utilizado' };
+const STATUS_LABEL: Record<string, string> = { pending: 'Pendente', sent: 'Enviado', inactive: 'Inativo', cancelled: 'Venda cancelada', used: 'Cashback utilizado' };
 
 type PeriodKey = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'last_month' | 'custom';
 
@@ -110,7 +110,7 @@ const useTemplate = () =>
   });
 
 /* ---------------- Avisos ---------------- */
-const RemindersTab = () => {
+export const RemindersTab = () => {
   const queryClient = useQueryClient();
   const { user, isAdmin } = useAuth();
   const { data: myViewer, isLoading: viewerLoading } = useQuery({
@@ -158,7 +158,11 @@ const RemindersTab = () => {
     queryFn: async () => {
       let q = supabase.from('cashback_reminders').select('*').order('sale_date', { ascending: false }).limit(1000);
       if (status === 'used') q = q.not('redeemed_sale_id', 'is', null);
-      else if (status !== 'all') q = q.eq('status', status).is('redeemed_sale_id', null);
+      else if (status === 'inactive') q = q.eq('notice_inactive', true).neq('status', 'cancelled').is('redeemed_sale_id', null);
+      else if (status !== 'all') {
+        q = q.eq('status', status).is('redeemed_sale_id', null);
+        if (status !== 'cancelled') q = q.eq('notice_inactive', false);
+      }
       if (storeId !== 'all') q = q.eq('store_id', storeId);
       const { data, error } = await q;
       if (error) throw error;
@@ -187,10 +191,10 @@ const RemindersTab = () => {
     cashback: filtered.reduce((s, r) => s + Number(r.cashback_value || 0), 0),
   }), [filtered]);
 
-  const setReminderStatus = async (r: CashbackReminder, next: 'sent' | 'pending') => {
+  const setReminderStatus = async (r: CashbackReminder, next: 'sent' | 'pending' | 'inactive') => {
     const { error } = await supabase.rpc('set_cashback_reminder_status', { _reminder_id: r.id, _status: next });
     if (error) { toast.error(error.message); return false; }
-    toast.success(next === 'sent' ? 'Marcado como enviado' : 'Aviso reaberto');
+    toast.success(next === 'inactive' ? 'Aviso inativado' : next === 'sent' ? 'Marcado como enviado' : 'Aviso reaberto');
     queryClient.invalidateQueries({ queryKey: ['cashback-reminders-admin'] });
     queryClient.invalidateQueries({ queryKey: ['cashback-due-reminders'] });
     return true;
@@ -210,7 +214,7 @@ const RemindersTab = () => {
         <div className="space-y-1.5">
           <CardTitle>Avisos de cashback</CardTitle>
           <CardDescription>
-            Cada venda do PDV com cliente cadastrado gera um aviso. Ele aparece para os usuários escolhidos a partir do dia seguinte, até alguém marcar como enviado.
+            Cada venda do PDV com cliente cadastrado gera um aviso. Sem telefone ou com problema de contato? Marque como inativo para retirar dos pendentes e do pop-up, sem cancelar o cashback do cliente.
           </CardDescription>
         </div>
         {canCreate && (
@@ -231,10 +235,11 @@ const RemindersTab = () => {
             <Input className="pl-8" placeholder="Buscar cliente, telefone ou CPF" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <Select value={status} onValueChange={setStatus}>
-            <SelectTrigger className="w-[170px]"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-[170px]" aria-label="Situação do aviso"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="pending">Pendentes</SelectItem>
               <SelectItem value="sent">Enviados</SelectItem>
+              <SelectItem value="inactive">Inativos</SelectItem>
               <SelectItem value="used">Cashbacks utilizados</SelectItem>
               <SelectItem value="cancelled">Vendas canceladas</SelectItem>
               <SelectItem value="all">Todos</SelectItem>
@@ -324,7 +329,7 @@ const RemindersTab = () => {
                       <TableCell className="whitespace-nowrap">{formatDateBR(r.expires_at)}</TableCell>
                       <TableCell>
                         <Badge variant={r.redeemed_sale_id ? 'default' : r.status === 'pending' ? 'default' : r.status === 'sent' ? 'secondary' : 'outline'}>
-                          {r.redeemed_sale_id ? STATUS_LABEL.used : STATUS_LABEL[r.status]}
+                          {r.redeemed_sale_id ? STATUS_LABEL.used : r.status === 'cancelled' ? STATUS_LABEL.cancelled : r.notice_inactive ? STATUS_LABEL.inactive : STATUS_LABEL[r.status]}
                         </Badge>
                         {r.redeemed_at && <div className="text-xs text-muted-foreground mt-0.5">Usado em {formatDateBR(r.redeemed_at)}</div>}
                         {!r.redeemed_at && r.sent_at && <div className="text-xs text-muted-foreground mt-0.5">{formatDateBR(r.sent_at)}</div>}
@@ -334,17 +339,22 @@ const RemindersTab = () => {
                           <Button size="icon" variant="ghost" onClick={() => openPreview(r)} title="Ver pop-up" aria-label={`Ver pop-up de ${r.customer_name}`}>
                             <Eye className="h-4 w-4" />
                           </Button>
-                          {link && r.status !== 'cancelled' && !r.redeemed_sale_id && (
+                          {link && r.status !== 'cancelled' && !r.notice_inactive && !r.redeemed_sale_id && (
                             <Button size="icon" variant="ghost" asChild title="Abrir WhatsApp">
                               <a href={link} target="_blank" rel="noopener noreferrer"><MessageCircle className="h-4 w-4" /></a>
                             </Button>
                           )}
-                          {r.status === 'pending' && !r.redeemed_sale_id && (
+                          {r.status === 'pending' && !r.notice_inactive && !r.redeemed_sale_id && (
                             <Button size="sm" variant="outline" onClick={() => setReminderStatus(r, 'sent')}>
                               <Check className="h-4 w-4 mr-1" /> Enviado
                             </Button>
                           )}
-                          {r.status === 'sent' && !r.redeemed_sale_id && (
+                          {r.status !== 'cancelled' && !r.notice_inactive && !r.redeemed_sale_id && (
+                            <Button size="sm" variant="outline" onClick={() => setReminderStatus(r, 'inactive')}>
+                              Inativar
+                            </Button>
+                          )}
+                          {(r.status === 'sent' || r.notice_inactive) && r.status !== 'cancelled' && !r.redeemed_sale_id && (
                             <Button size="sm" variant="ghost" onClick={() => setReminderStatus(r, 'pending')}>
                               <RotateCcw className="h-4 w-4 mr-1" /> Reabrir
                             </Button>
@@ -371,7 +381,7 @@ const RemindersTab = () => {
             <>
               <div className="-mt-2 mb-1 rounded-md border border-dashed bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground text-center">
                 Pré-visualização • é assim que o aviso aparece para quem recebe
-                {preview.status !== 'pending' && <> • este aviso está <strong>{STATUS_LABEL[preview.status]?.toLowerCase()}</strong></>}
+                {(preview.status !== 'pending' || preview.notice_inactive) && <> • este aviso está <strong>{preview.notice_inactive && preview.status !== 'cancelled' ? 'inativo' : STATUS_LABEL[preview.status]?.toLowerCase()}</strong></>}
               </div>
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
@@ -384,7 +394,7 @@ const RemindersTab = () => {
                 reminder={preview}
                 message={previewMessage}
                 onMessageChange={setPreviewMessage}
-                onMarkSent={preview.status === 'pending' && !preview.redeemed_sale_id ? markPreviewSent : undefined}
+                onMarkSent={preview.status === 'pending' && !preview.notice_inactive && !preview.redeemed_sale_id ? markPreviewSent : undefined}
                 saving={previewSaving}
                 footer={
                   <div className="flex justify-between">

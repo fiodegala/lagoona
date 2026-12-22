@@ -28,6 +28,7 @@ export interface CashbackReminder {
   min_use_value: number;
   expires_at: string;
   status: 'pending' | 'sent' | 'cancelled';
+  notice_inactive?: boolean;
   sent_at: string | null;
   sent_by: string | null;
   redeemed_sale_id?: string | null;
@@ -78,10 +79,10 @@ export const formatDateBR = (d: string | Date) => {
 
 /** O aviso aparece a partir do dia seguinte à compra e só enquanto o cashback vale. */
 export const isReminderDue = (
-  r: Pick<CashbackReminder, 'sale_date' | 'expires_at' | 'status' | 'redeemed_sale_id'>,
+  r: Pick<CashbackReminder, 'sale_date' | 'expires_at' | 'status' | 'redeemed_sale_id' | 'notice_inactive'>,
   now: Date = new Date(),
 ) => {
-  if (r.status !== 'pending' || r.redeemed_sale_id) return false;
+  if (r.status !== 'pending' || r.redeemed_sale_id || r.notice_inactive) return false;
   const today = spDateKey(now);
   return spDateKey(r.sale_date) < today && r.expires_at >= today;
 };

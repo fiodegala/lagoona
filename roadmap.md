@@ -36,3 +36,7 @@
 - [x] Criar o painel Grupo VIP com lista de clientes por período de compras, mensagem de convite com as vantagens e o link, e controle de convite enviado.
 - [x] Liberar acesso por usuário e loja e testar as regras da lista.
 - [x] Conferir o painel no navegador.
+
+## Avisos inativos de cashback
+- [x] Permitir inativar e reabrir avisos, separando-os dos pendentes e do pop-up sem cancelar o benefício.
+- [x] Testar o fluxo e verificar a tela.

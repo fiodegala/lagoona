@@ -889,6 +889,7 @@ export type Database = {
           items: NonNullable<Json>
           max_cover_percent: number | null
           min_use_value: number
+          notice_inactive: boolean
           redeemed_at: string | null
           redeemed_by: string | null
           redeemed_sale_id: string | null
@@ -919,6 +920,7 @@ export type Database = {
           items?: NonNullable<Json>
           max_cover_percent?: number | null
           min_use_value?: number
+          notice_inactive?: boolean
           redeemed_at?: string | null
           redeemed_by?: string | null
           redeemed_sale_id?: string | null
@@ -948,6 +950,7 @@ export type Database = {
           items?: NonNullable<Json>
           max_cover_percent?: number | null
           min_use_value?: number
+          notice_inactive?: boolean
           redeemed_at?: string | null
           redeemed_by?: string | null
           redeemed_sale_id?: string | null
