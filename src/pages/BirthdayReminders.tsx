@@ -35,9 +35,9 @@ import {
   type BirthdayReminder,
 } from '@/lib/birthdays';
 
-const STATUS_LABEL: Record<string, string> = { pending: 'Pendente', sent: 'Enviado' };
+const STATUS_LABEL: Record<string, string> = { pending: 'Pendente', sent: 'Enviado', inactive: 'Inativo' };
 
-const RemindersTab = () => {
+export const RemindersTab = () => {
   const queryClient = useQueryClient();
   const { user, isAdmin } = useAuth();
   const { data: myViewer, isLoading: viewerLoading } = useQuery({
@@ -56,7 +56,7 @@ const RemindersTab = () => {
 
   const { data: stores = [] } = useBirthdayStores();
   const { data: settings } = useBirthdaySettings();
-  const [status, setStatus] = useState<'pending' | 'sent' | 'all'>('pending');
+  const [status, setStatus] = useState<'pending' | 'sent' | 'inactive' | 'all'>('pending');
   const [storeId, setStoreId] = useState('all');
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState<BirthdayPeriodKey>('month');
@@ -200,14 +200,14 @@ const RemindersTab = () => {
     setPreviewMessage(buildBirthdayMessage(settings?.message_template, r));
   };
 
-  const setReminderStatus = async (r: BirthdayReminder, next: 'sent' | 'pending') => {
+  const setReminderStatus = async (r: BirthdayReminder, next: 'sent' | 'pending' | 'inactive') => {
     const { error } = await supabase.rpc('set_birthday_reminder_status', {
       _customer_id: r.customer_id,
       _year: r.birthday_year,
       _status: next,
     });
     if (error) { toast.error(error.message); return false; }
-    toast.success(next === 'sent' ? 'Marcado como enviado' : 'Aviso reaberto');
+    toast.success(next === 'inactive' ? 'Aviso inativado' : next === 'sent' ? 'Marcado como enviado' : 'Aviso reaberto');
     queryClient.invalidateQueries({ queryKey: ['birthday-reminders-admin'] });
     queryClient.invalidateQueries({ queryKey: ['birthday-due-reminders'] });
     return true;
@@ -293,11 +293,12 @@ const RemindersTab = () => {
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input className="pl-8" placeholder="Buscar cliente, telefone ou CPF" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <Select value={status} onValueChange={(v) => setStatus(v as 'pending' | 'sent' | 'all')}>
-            <SelectTrigger className="w-[160px]"><SelectValue /></SelectTrigger>
+          <Select value={status} onValueChange={(v) => setStatus(v as 'pending' | 'sent' | 'inactive' | 'all')}>
+            <SelectTrigger className="w-[160px]" aria-label="Situação do aviso"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="pending">Pendentes</SelectItem>
               <SelectItem value="sent">Enviados</SelectItem>
+              <SelectItem value="inactive">Inativos</SelectItem>
               <SelectItem value="all">Todos</SelectItem>
             </SelectContent>
           </Select>
@@ -383,7 +384,7 @@ const RemindersTab = () => {
                       </TableCell>
                       <TableCell>{r.store_name || '—'}</TableCell>
                       <TableCell>
-                        <Badge variant={r.status === 'pending' ? 'default' : 'secondary'}>
+                        <Badge variant={r.status === 'pending' ? 'default' : r.status === 'inactive' ? 'outline' : 'secondary'}>
                           {STATUS_LABEL[r.status]}
                         </Badge>
                         {r.sent_at && <div className="text-xs text-muted-foreground mt-0.5">{formatDateBR(r.sent_at)}</div>}
@@ -393,16 +394,22 @@ const RemindersTab = () => {
                           <Button size="icon" variant="ghost" onClick={() => openPreview(r)} title="Ver pop-up" aria-label={`Ver pop-up de ${r.customer_name}`}>
                             <Eye className="h-4 w-4" />
                           </Button>
-                          {link && (
+                          {link && r.status !== 'inactive' && (
                             <Button size="icon" variant="ghost" asChild title="Abrir WhatsApp">
                               <a href={link} target="_blank" rel="noopener noreferrer"><MessageCircle className="h-4 w-4" /></a>
                             </Button>
                           )}
-                          {r.status === 'pending' ? (
+                          {r.status === 'pending' && (
                             <Button size="sm" variant="outline" onClick={() => setReminderStatus(r, 'sent')}>
                               <Check className="h-4 w-4 mr-1" /> Enviado
                             </Button>
-                          ) : (
+                          )}
+                          {r.status !== 'inactive' && (
+                            <Button size="sm" variant="outline" onClick={() => setReminderStatus(r, 'inactive')}>
+                              Inativar
+                            </Button>
+                          )}
+                          {(r.status === 'sent' || r.status === 'inactive') && (
                             <Button size="sm" variant="ghost" onClick={() => setReminderStatus(r, 'pending')}>
                               <RotateCcw className="h-4 w-4 mr-1" /> Reabrir
                             </Button>

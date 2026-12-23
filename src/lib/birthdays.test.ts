@@ -46,7 +46,7 @@ describe('aniversariantes helpers', () => {
         store_name: 'Online',
         birthday_date: '2026-11-25',
         turning_age: 29,
-      }),
+      }, now),
     ).toBe('Retire até 30/11/2026.');
     expect(
       buildBirthdayMessage('Retire até {validade}.', {
@@ -54,7 +54,7 @@ describe('aniversariantes helpers', () => {
         store_name: 'Online',
         birthday_date: '2026-02-10',
         turning_age: 29,
-      }),
+      }, now),
     ).toBe('Retire até 28/02/2026.');
     expect(
       buildBirthdayMessage('Retire até {validade}.', {
@@ -62,7 +62,7 @@ describe('aniversariantes helpers', () => {
         store_name: 'Online',
         birthday_date: '2028-02-10',
         turning_age: 31,
-      }),
+      }, now),
     ).toBe('Retire até 29/02/2028.');
     expect(
       buildBirthdayMessage('Retire até {validade}.', {
@@ -70,7 +70,7 @@ describe('aniversariantes helpers', () => {
         store_name: 'Online',
         birthday_date: '2026-12-05',
         turning_age: 29,
-      }),
+      }, now),
     ).toBe('Retire até 31/12/2026.');
   });
 

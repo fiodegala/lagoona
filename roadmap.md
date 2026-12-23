@@ -40,3 +40,7 @@
 ## Avisos inativos de cashback
 - [x] Permitir inativar e reabrir avisos, separando-os dos pendentes e do pop-up sem cancelar o benefício.
 - [x] Testar o fluxo e verificar a tela.
+
+## Avisos inativos de aniversário
+- [x] Permitir inativar e reabrir o aviso anual, separando-o dos pendentes e do pop-up.
+- [x] Testar a regra e verificar o fluxo na tela.

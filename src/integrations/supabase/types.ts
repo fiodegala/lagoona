@@ -519,6 +519,7 @@ export type Database = {
           created_at: string
           customer_id: string
           id: string
+          notice_inactive: boolean
           sent_at: string | null
           sent_by: string | null
           status: string
@@ -531,6 +532,7 @@ export type Database = {
           created_at?: string
           customer_id: string
           id?: string
+          notice_inactive?: boolean
           sent_at?: string | null
           sent_by?: string | null
           status?: string
@@ -542,6 +544,7 @@ export type Database = {
           created_at?: string
           customer_id?: string
           id?: string
+          notice_inactive?: boolean
           sent_at?: string | null
           sent_by?: string | null
           status?: string

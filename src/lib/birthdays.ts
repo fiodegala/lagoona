@@ -12,7 +12,7 @@ export interface BirthdayReminder {
   turning_age: number;
   store_id: string | null;
   store_name: string | null;
-  status: 'pending' | 'sent';
+  status: 'pending' | 'sent' | 'inactive';
   sent_at: string | null;
   sent_by: string | null;
 }
@@ -79,7 +79,7 @@ export const isBirthdayToday = (birthdayDate: string, now: Date = new Date()) =>
 /** Verifica se um aniversário está dentro da janela configurada para o pop-up. */
 export const isBirthdayPopupDue = (
   birthdayDate: string,
-  status: 'pending' | 'sent',
+  status: 'pending' | 'sent' | 'inactive',
   daysBefore: number,
   daysAfter: number,
   now: Date = new Date(),

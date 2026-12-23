@@ -107,19 +107,19 @@ const BirthdayReminderPopup = () => {
 
   const skip = () => setIndex((i) => (i + 1) % queue.length);
 
-  const markSent = async () => {
+  const updateNotice = async (next: 'sent' | 'inactive') => {
     setSaving(true);
     const { error } = await supabase.rpc('set_birthday_reminder_status', {
       _customer_id: current.customer_id,
       _year: current.birthday_year,
-      _status: 'sent',
+      _status: next,
     });
     setSaving(false);
     if (error) {
-      toast.error('Não foi possível marcar como enviada: ' + error.message);
+      toast.error('Não foi possível atualizar o aviso: ' + error.message);
       return;
     }
-    toast.success(`Parabéns para ${current.customer_name} marcado como enviado`);
+    toast.success(next === 'inactive' ? 'Aviso inativado' : `Parabéns para ${current.customer_name} marcado como enviado`);
     setDoneKeys((prev) => new Set(prev).add(itemKey(current)));
     queryClient.invalidateQueries({ queryKey: ['birthday-due-reminders'] });
     queryClient.invalidateQueries({ queryKey: ['birthday-reminders-admin'] });
@@ -147,10 +147,13 @@ const BirthdayReminderPopup = () => {
           giftImageUrl={effectiveImageUrl}
           onAttachImage={handleAttachLocalImage}
           onRemoveImage={handleRemoveLocalImage}
-          onMarkSent={markSent}
+          onMarkSent={() => updateNotice('sent')}
           saving={saving}
           footer={
-            <div className="flex justify-between">
+            <div className="flex flex-wrap justify-between gap-2">
+              <Button variant="outline" size="sm" disabled={saving} onClick={() => updateNotice('inactive')}>
+                Inativar
+              </Button>
               <Button variant="ghost" size="sm" onClick={remindLater}>
                 <Clock className="h-4 w-4 mr-1" /> Lembrar depois
               </Button>
