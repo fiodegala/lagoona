@@ -90,3 +90,6 @@ verify_jwt = false
 
 [functions.meta-capi]
 verify_jwt = false
+
+[functions.sync-export]
+verify_jwt = false

@@ -153,4 +153,5 @@ export const AVAILABLE_SCOPES = [
   { value: 'stock:read', label: 'Ler estoque', description: 'Visualizar estoque por loja (físicas e online)' },
   { value: 'prices:read', label: 'Ler preços', description: 'Visualizar 4 tabelas de preço (varejo, atacado, exclusivo, promocional)' },
   { value: 'webhooks', label: 'Webhooks', description: 'Receber webhooks de pagamento' },
+  { value: 'sync:read', label: 'Sincronização (leitura)', description: 'Exportar os dados para o novo sistema (somente leitura)' },
 ];
